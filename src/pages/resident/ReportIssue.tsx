@@ -130,7 +130,7 @@ async function analyzePictureSeverity(file: File): Promise<SeverityResult> {
   const predictions = await model.predict(image);
 
   if (!predictions.length) {
-    throw new Error("The TensorFlow.js model returned no predictions.");
+    throw new Error("The image assessment returned no predictions.");
   }
 
   const bestPrediction = predictions.reduce((best, current) =>
@@ -141,7 +141,7 @@ async function analyzePictureSeverity(file: File): Promise<SeverityResult> {
   const rawConfidence = bestPrediction.probability;
 
   if (!Number.isFinite(rawConfidence)) {
-    throw new Error("The TensorFlow.js model returned an invalid prediction score.");
+    throw new Error("The image assessment returned an invalid prediction score.");
   }
 
   const confidence = Math.max(0, Math.min(1, rawConfidence));
@@ -160,7 +160,7 @@ async function analyzePictureSeverity(file: File): Promise<SeverityResult> {
       level: "Low",
       confidence,
       explanation:
-        "The TensorFlow.js image classification model predicted a Low level of visible waste accumulation.",
+        "The image assessment identified a Low Risk level of visible waste accumulation.",
     };
   }
 
@@ -169,7 +169,7 @@ async function analyzePictureSeverity(file: File): Promise<SeverityResult> {
       level: "Moderate",
       confidence,
       explanation:
-        "The TensorFlow.js image classification model predicted a Moderate level of visible waste accumulation.",
+        "The image assessment identified a Moderate Risk level of visible waste accumulation.",
     };
   }
 
@@ -178,7 +178,7 @@ async function analyzePictureSeverity(file: File): Promise<SeverityResult> {
       level: "High",
       confidence,
       explanation:
-        "The TensorFlow.js image classification model predicted a High level of visible waste accumulation.",
+        "The image assessment identified a High Risk level of visible waste accumulation.",
     };
   }
 
@@ -201,9 +201,7 @@ async function analyzePictureSeverity(file: File): Promise<SeverityResult> {
   };
 }
 
-function getSeverityClass(
-  level: SeverityLevel
-) {
+function getSeverityClass(level: SeverityLevel) {
   switch (level) {
     case "High":
       return "bg-orange-50 border-orange-200 text-orange-800";
@@ -222,32 +220,21 @@ function getSeverityClass(
   }
 }
 
+function getRiskLabel(level: SeverityLevel) {
+  return level === "None" ? "Not Assessed" : `${level} Risk`;
+}
+
 export default function ReportIssue() {
   const navigate = useNavigate();
 
-  const [currentStep, setCurrentStep] =
-    useState(1);
-
-  const [issueType, setIssueType] =
-    useState("");
-
-  const [otherIssue, setOtherIssue] =
-    useState("");
-
-  const [description, setDescription] =
-    useState("");
-
-  const [images, setImages] =
-    useState<File[]>([]);
-
-  const [previews, setPreviews] =
-    useState<string[]>([]);
-
-  const [locationName, setLocationName] =
-    useState("");
-
-  const [locationDetails, setLocationDetails] =
-    useState("");
+  const [currentStep, setCurrentStep] = useState(1);
+  const [issueType, setIssueType] = useState("");
+  const [otherIssue, setOtherIssue] = useState("");
+  const [description, setDescription] = useState("");
+  const [images, setImages] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
+  const [locationName, setLocationName] = useState("");
+  const [locationDetails, setLocationDetails] = useState("");
 
   const [coords, setCoords] = useState<{
     lat: number | null;
@@ -257,26 +244,13 @@ export default function ReportIssue() {
     lng: null,
   });
 
-  const [analyzingAI, setAnalyzingAI] =
-    useState<boolean>(false);
-
+  const [analyzingAI, setAnalyzingAI] = useState<boolean>(false);
   const severityRequestRef = useRef(0);
-
-  const [pictureSeverity, setPictureSeverity] =
-    useState<SeverityResult | null>(null);
-
-  const [submitting, setSubmitting] =
-    useState(false);
-
-  const [savingDraft, setSavingDraft] =
-    useState(false);
-
-  const [errorMessage, setErrorMessage] =
-    useState("");
-
-  const [showCamera, setShowCamera] =
-    useState(false);
-
+  const [pictureSeverity, setPictureSeverity] = useState<SeverityResult | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [showCamera, setShowCamera] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const finalIssueType =
@@ -296,13 +270,13 @@ export default function ReportIssue() {
         setPictureSeverity(result);
       }
     } catch (error) {
-      console.error("TensorFlow.js severity assessment failed:", error);
+      console.error("Risk assessment failed:", error);
 
       if (requestId === severityRequestRef.current) {
         setPictureSeverity({
           level: "None",
           explanation:
-            "The TensorFlow.js model could not analyze this photo. Check that the model files are present and try capturing the photo again.",
+            "The photo could not be analyzed. Please try capturing the photo again.",
         });
       }
     } finally {
@@ -313,93 +287,47 @@ export default function ReportIssue() {
   };
 
   const handleCameraCapture = (file: File) => {
-    const remainingSlots =
-      5 - images.length;
+    const remainingSlots = 5 - images.length;
 
     if (remainingSlots <= 0) {
-      setErrorMessage(
-        "You can take a maximum of 5 photos."
-      );
+      setErrorMessage("You can take a maximum of 5 photos.");
       return;
     }
 
-    if (
-      !file.type.startsWith(
-        "image/"
-      )
-    ) {
-      setErrorMessage(
-        "Please capture a valid image."
-      );
+    if (!file.type.startsWith("image/")) {
+      setErrorMessage("Please capture a valid image.");
       return;
     }
 
-    setImages((prev) => [
-      ...prev,
-      file,
-    ]);
+    setImages((prev) => [...prev, file]);
 
-    const newPreview =
-      URL.createObjectURL(file);
-
-    setPreviews((prev) => [
-      ...prev,
-      newPreview,
-    ]);
+    const newPreview = URL.createObjectURL(file);
+    setPreviews((prev) => [...prev, newPreview]);
 
     setErrorMessage("");
-
     processPictureAI(file);
   };
 
-  const removeImage = (
-    index: number
-  ) => {
-    const previewToRemove =
-      previews[index];
+  const removeImage = (index: number) => {
+    const previewToRemove = previews[index];
 
     if (previewToRemove) {
-      URL.revokeObjectURL(
-        previewToRemove
-      );
+      URL.revokeObjectURL(previewToRemove);
     }
 
-    const updatedImages =
-      images.filter(
-        (_, i) =>
-          i !== index
-      );
+    const updatedImages = images.filter((_, i) => i !== index);
+    const updatedPreviews = previews.filter((_, i) => i !== index);
 
-    const updatedPreviews =
-      previews.filter(
-        (_, i) =>
-          i !== index
-      );
-
-    setImages(
-      updatedImages
-    );
-
-    setPreviews(
-      updatedPreviews
-    );
-
+    setImages(updatedImages);
+    setPreviews(updatedPreviews);
     setErrorMessage("");
 
-    if (
-      updatedImages.length >
-        0 &&
-      updatedImages[0]
-    ) {
-      processPictureAI(
-        updatedImages[0]
-      );
+    if (updatedImages.length > 0 && updatedImages[0]) {
+      processPictureAI(updatedImages[0]);
     } else {
       severityRequestRef.current += 1;
       setAnalyzingAI(false);
-      setPictureSeverity(
-        null
-      );
+      setPictureSeverity(null);
     }
   };
 
@@ -408,72 +336,39 @@ export default function ReportIssue() {
     lng: number,
     addressName?: string
   ) => {
-    setCoords({
-      lat,
-      lng,
-    });
+    setCoords({ lat, lng });
 
     if (addressName) {
-      setLocationName(
-        addressName
-      );
+      setLocationName(addressName);
     }
   };
 
-  const uploadImages = async (
-    userId: string
-  ): Promise<string[]> => {
-    if (
-      images.length === 0
-    ) {
+  const uploadImages = async (userId: string): Promise<string[]> => {
+    if (images.length === 0) {
       return [];
     }
 
-    const uploadedUrls: string[] =
-      [];
+    const uploadedUrls: string[] = [];
 
-    for (
-      let i = 0;
-      i < images.length;
-      i++
-    ) {
-      const file =
-        images[i];
+    for (let i = 0; i < images.length; i++) {
+      const file = images[i];
 
       if (!file) {
         continue;
       }
 
       const fileExt =
-        file.name
-          .split(".")
-          .pop()
-          ?.toLowerCase() ||
-        "jpg";
+        file.name.split(".").pop()?.toLowerCase() || "jpg";
 
-      const fileName =
-        `${Date.now()}_${i}.${fileExt}`;
+      const fileName = `${Date.now()}_${i}.${fileExt}`;
+      const filePath = `reports/${userId}/${fileName}`;
 
-      const filePath =
-        `reports/${userId}/${fileName}`;
-
-      const {
-        error: uploadError,
-      } =
-        await supabase.storage
-          .from(
-            "report-photos"
-          )
-          .upload(
-            filePath,
-            file,
-            {
-              cacheControl:
-                "3600",
-              upsert:
-                false,
-            }
-          );
+      const { error: uploadError } = await supabase.storage
+        .from("report-photos")
+        .upload(filePath, file, {
+          cacheControl: "3600",
+          upsert: false,
+        });
 
       if (uploadError) {
         throw new Error(
@@ -481,36 +376,20 @@ export default function ReportIssue() {
         );
       }
 
-      const {
-        data:
-          publicUrlData,
-      } =
-        supabase.storage
-          .from(
-            "report-photos"
-          )
-          .getPublicUrl(
-            filePath
-          );
+      const { data: publicUrlData } = supabase.storage
+        .from("report-photos")
+        .getPublicUrl(filePath);
 
-      if (
-        !publicUrlData
-          ?.publicUrl
-      ) {
+      if (!publicUrlData?.publicUrl) {
         throw new Error(
           "Photo captured successfully, but its public URL could not be created."
         );
       }
 
-      uploadedUrls.push(
-        publicUrlData.publicUrl
-      );
+      uploadedUrls.push(publicUrlData.publicUrl);
     }
 
-    if (
-      uploadedUrls.length !==
-      images.length
-    ) {
+    if (uploadedUrls.length !== images.length) {
       throw new Error(
         "Not all captured photos were uploaded successfully."
       );
@@ -519,505 +398,332 @@ export default function ReportIssue() {
     return uploadedUrls;
   };
 
-  const validateCurrentStep =
-    () => {
-      setErrorMessage("");
+  const validateCurrentStep = () => {
+    setErrorMessage("");
 
-      if (
-        currentStep === 1
-      ) {
-        if (!issueType) {
-          setErrorMessage(
-            "Please select a waste issue."
-          );
-
-          return false;
-        }
-
-        if (
-          issueType ===
-            "Others" &&
-          !otherIssue.trim()
-        ) {
-          setErrorMessage(
-            "Please specify the waste issue."
-          );
-
-          return false;
-        }
+    if (currentStep === 1) {
+      if (!issueType) {
+        setErrorMessage("Please select a waste issue.");
+        return false;
       }
 
-      if (
-        currentStep === 2
-      ) {
-        if (
-          !description.trim()
-        ) {
-          setErrorMessage(
-            "Please provide a description of the waste concern."
-          );
-
-          return false;
-        }
+      if (issueType === "Others" && !otherIssue.trim()) {
+        setErrorMessage("Please specify the waste issue.");
+        return false;
       }
+    }
 
-      if (
-        currentStep === 3
-      ) {
-        if (
-          images.length === 0
-        ) {
-          setErrorMessage(
-            "Please take at least one photo of the waste concern."
-          );
-
-          return false;
-        }
-
-        if (analyzingAI || !pictureSeverity) {
-          setErrorMessage(
-            "Please wait for the TensorFlow.js severity assessment to finish."
-          );
-
-          return false;
-        }
-
-        if (pictureSeverity.level === "None") {
-          setErrorMessage(
-            "The model did not identify a valid waste concern. Please capture a clear photo of the actual waste."
-          );
-
-          return false;
-        }
-      }
-
-      if (
-        currentStep === 4
-      ) {
-        if (
-          coords.lat ===
-            null ||
-          coords.lng ===
-            null ||
-          !Number.isFinite(
-            coords.lat
-          ) ||
-          !Number.isFinite(
-            coords.lng
-          )
-        ) {
-          setErrorMessage(
-            "Please allow location access or select a valid waste-report location."
-          );
-
-          return false;
-        }
-
-        if (
-          !locationName.trim()
-        ) {
-          setErrorMessage(
-            "Please wait for the location to be identified."
-          );
-
-          return false;
-        }
-      }
-
-      return true;
-    };
-
-  const handleNext =
-    () => {
-      if (
-        !validateCurrentStep()
-      ) {
-        return;
-      }
-
-      if (
-        currentStep < 5
-      ) {
-        setCurrentStep(
-          (prev) =>
-            prev + 1
-        );
-
-        setErrorMessage("");
-      }
-    };
-
-  const handleBack =
-    () => {
-      if (
-        currentStep > 1
-      ) {
-        setCurrentStep(
-          (prev) =>
-            prev - 1
-        );
-
-        setErrorMessage("");
-
-        return;
-      }
-
-      navigate(-1);
-    };
-
-  const handleSaveDraft =
-    async () => {
-      setSavingDraft(true);
-      setErrorMessage("");
-
-      try {
-        const {
-          data: { user },
-        } =
-          await supabase.auth.getUser();
-
-        if (!user) {
-          setErrorMessage(
-            "Please log in to save a draft."
-          );
-
-          return;
-        }
-
-        if (
-          coords.lat ===
-            null ||
-          coords.lng ===
-            null
-        ) {
-          setErrorMessage(
-            "Please complete the location step before saving this report as a draft."
-          );
-
-          return;
-        }
-
-        const imageUrls =
-          await uploadImages(
-            user.id
-          );
-
-        const draftSeverity =
-          pictureSeverity
-            ? pictureSeverity.level
-            : "None";
-
-        const fullDraftLocationName =
-          locationDetails.trim()
-            ? `${locationName.trim()} - ${locationDetails.trim()}`
-            : locationName.trim();
-
-        const draftIssue =
-          finalIssueType ||
-          "Draft Waste Report";
-
-        const { error } =
-          await supabase
-            .from(
-              "reports"
-            )
-            .insert([
-              {
-                user_id:
-                  user.id,
-
-                category:
-                  draftIssue,
-
-                title:
-                  draftIssue,
-
-                waste_type:
-                  draftIssue,
-
-                description:
-                  description.trim(),
-
-                location_name:
-                  fullDraftLocationName,
-
-                latitude:
-                  coords.lat,
-
-                longitude:
-                  coords.lng,
-
-                image_urls:
-                  imageUrls,
-
-                severity:
-                  draftSeverity,
-
-                status:
-                  "Draft",
-              },
-            ]);
-
-        if (error) {
-          throw new Error(
-            `Error saving draft: ${error.message}`
-          );
-        }
-
-        navigate(
-          "/drafts"
-        );
-      } catch (error) {
-        console.error(
-          "Failed to save draft:",
-          error
-        );
-
-        setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Failed to save draft."
-        );
-      } finally {
-        setSavingDraft(
-          false
-        );
-      }
-    };
-
-  const handleSubmit =
-    async () => {
-      setErrorMessage("");
-
-      if (
-        !finalIssueType
-      ) {
-        setErrorMessage(
-          "Please select a valid waste issue."
-        );
-        setCurrentStep(1);
-        return;
-      }
-
-      if (
-        !description.trim()
-      ) {
+    if (currentStep === 2) {
+      if (!description.trim()) {
         setErrorMessage(
           "Please provide a description of the waste concern."
         );
-        setCurrentStep(2);
-        return;
+        return false;
       }
+    }
 
-      if (
-        images.length === 0
-      ) {
+    if (currentStep === 3) {
+      if (images.length === 0) {
         setErrorMessage(
           "Please take at least one photo of the waste concern."
         );
-        setCurrentStep(3);
-        return;
+        return false;
       }
 
       if (analyzingAI || !pictureSeverity) {
         setErrorMessage(
-          "Please wait for the TensorFlow.js severity assessment to finish."
+          "Please wait for the risk assessment to finish."
         );
-        setCurrentStep(3);
-        return;
+        return false;
       }
 
       if (pictureSeverity.level === "None") {
         setErrorMessage(
           "The model did not identify a valid waste concern. Please capture a clear photo of the actual waste."
         );
-        setCurrentStep(3);
-        return;
+        return false;
       }
+    }
 
+    if (currentStep === 4) {
       if (
-        coords.lat ===
-          null ||
-        coords.lng ===
-          null ||
-        !Number.isFinite(
-          coords.lat
-        ) ||
-        !Number.isFinite(
-          coords.lng
-        )
+        coords.lat === null ||
+        coords.lng === null ||
+        !Number.isFinite(coords.lat) ||
+        !Number.isFinite(coords.lng)
       ) {
         setErrorMessage(
           "Please allow location access or select a valid waste-report location."
         );
-        setCurrentStep(4);
-        return;
+        return false;
       }
 
-      if (
-        !locationName.trim()
-      ) {
+      if (!locationName.trim()) {
         setErrorMessage(
           "Please wait for the location to be identified."
         );
-        setCurrentStep(4);
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  const handleNext = () => {
+    if (!validateCurrentStep()) {
+      return;
+    }
+
+    if (currentStep < 5) {
+      setCurrentStep((prev) => prev + 1);
+      setErrorMessage("");
+    }
+  };
+
+  const handleBack = () => {
+    if (currentStep > 1) {
+      setCurrentStep((prev) => prev - 1);
+      setErrorMessage("");
+      return;
+    }
+
+    navigate(-1);
+  };
+
+  const handleSaveDraft = async () => {
+    setSavingDraft(true);
+    setErrorMessage("");
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setErrorMessage("Please log in to save a draft.");
         return;
       }
 
-      setSubmitting(true);
-
-      try {
-        const {
-          data: { user },
-        } =
-          await supabase.auth.getUser();
-
-        if (!user) {
-          throw new Error(
-            "Please log in to submit a report."
-          );
-        }
-
-        const imageUrls =
-          await uploadImages(
-            user.id
-          );
-
-        const finalSeverity = pictureSeverity.level;
-
-        const fullLocationName =
-          locationDetails.trim()
-            ? `${locationName.trim()} - ${locationDetails.trim()}`
-            : locationName.trim();
-
-        const reportPayload = {
-          user_id:
-            user.id,
-
-          category:
-            finalIssueType,
-
-          title:
-            finalIssueType,
-
-          waste_type:
-            finalIssueType,
-
-          description:
-            description.trim(),
-
-          location_name:
-            fullLocationName,
-
-          latitude:
-            coords.lat,
-
-          longitude:
-            coords.lng,
-
-          image_urls:
-            imageUrls,
-
-          severity:
-            finalSeverity,
-
-          status:
-            "Pending",
-        };
-
-        const {
-          data,
-          error,
-        } = await supabase
-          .from("reports")
-          .insert([
-            reportPayload,
-          ])
-          .select("id")
-          .single();
-
-        if (error) {
-          throw new Error(
-            `Failed to submit report: ${error.message}`
-          );
-        }
-
-        if (!data?.id) {
-          throw new Error(
-            "The report was not returned after submission."
-          );
-        }
-
-        try {
-          const { data: adminProfiles } = await supabase
-            .from("profiles")
-            .select("id")
-            .eq("role", "admin");
-
-          if (adminProfiles && adminProfiles.length > 0) {
-            const notifications = adminProfiles.map((admin) => ({
-              user_id: admin.id,
-              title: "New Waste Report Submitted",
-              message: `A new ${issueType} report has been submitted at ${locationName.trim() || "Barangay Tankulan"}.`,
-              type: "new_report",
-              link_url: `/report/${data.id}`,
-              is_read: false,
-              created_at: new Date().toISOString(),
-            }));
-
-            await supabase.from("notifications").insert(notifications);
-          }
-        } catch (notifError) {
-          console.error("Failed to send admin notification:", notifError);
-        }
-
-        previews.forEach(
-          (url) =>
-            URL.revokeObjectURL(
-              url
-            )
-        );
-
-        setIssueType("");
-        setOtherIssue("");
-        setDescription("");
-        setImages([]);
-        setPreviews([]);
-
-        navigate(
-          `/report/${data.id}`
-        );
-      } catch (error) {
-        console.error(
-          "Failed to submit waste report:",
-          error
-        );
-
+      if (coords.lat === null || coords.lng === null) {
         setErrorMessage(
-          error instanceof Error
-            ? error.message
-            : "Failed to submit report."
+          "Please complete the location step before saving this report as a draft."
         );
-      } finally {
-        setSubmitting(
-          false
+        return;
+      }
+
+      const imageUrls = await uploadImages(user.id);
+
+      const draftSeverity = pictureSeverity
+        ? pictureSeverity.level
+        : "None";
+
+      const fullDraftLocationName = locationDetails.trim()
+        ? `${locationName.trim()} - ${locationDetails.trim()}`
+        : locationName.trim();
+
+      const draftIssue = finalIssueType || "Draft Waste Report";
+
+      const { error } = await supabase.from("reports").insert([
+        {
+          user_id: user.id,
+          category: draftIssue,
+          title: draftIssue,
+          waste_type: draftIssue,
+          description: description.trim(),
+          location_name: fullDraftLocationName,
+          latitude: coords.lat,
+          longitude: coords.lng,
+          image_urls: imageUrls,
+          severity: draftSeverity,
+          status: "Draft",
+        },
+      ]);
+
+      if (error) {
+        throw new Error(`Error saving draft: ${error.message}`);
+      }
+
+      navigate("/drafts");
+    } catch (error) {
+      console.error("Failed to save draft:", error);
+
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Failed to save draft."
+      );
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const handleSubmit = async () => {
+    setErrorMessage("");
+
+    if (!finalIssueType) {
+      setErrorMessage("Please select a valid waste issue.");
+      setCurrentStep(1);
+      return;
+    }
+
+    if (!description.trim()) {
+      setErrorMessage(
+        "Please provide a description of the waste concern."
+      );
+      setCurrentStep(2);
+      return;
+    }
+
+    if (images.length === 0) {
+      setErrorMessage(
+        "Please take at least one photo of the waste concern."
+      );
+      setCurrentStep(3);
+      return;
+    }
+
+    if (analyzingAI || !pictureSeverity) {
+      setErrorMessage(
+        "Please wait for the risk assessment to finish."
+      );
+      setCurrentStep(3);
+      return;
+    }
+
+    if (pictureSeverity.level === "None") {
+      setErrorMessage(
+        "The model did not identify a valid waste concern. Please capture a clear photo of the actual waste."
+      );
+      setCurrentStep(3);
+      return;
+    }
+
+    if (
+      coords.lat === null ||
+      coords.lng === null ||
+      !Number.isFinite(coords.lat) ||
+      !Number.isFinite(coords.lng)
+    ) {
+      setErrorMessage(
+        "Please allow location access or select a valid waste-report location."
+      );
+      setCurrentStep(4);
+      return;
+    }
+
+    if (!locationName.trim()) {
+      setErrorMessage(
+        "Please wait for the location to be identified."
+      );
+      setCurrentStep(4);
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        throw new Error("Please log in to submit a report.");
+      }
+
+      const imageUrls = await uploadImages(user.id);
+      const finalSeverity = pictureSeverity.level;
+
+      const fullLocationName = locationDetails.trim()
+        ? `${locationName.trim()} - ${locationDetails.trim()}`
+        : locationName.trim();
+
+      const reportPayload = {
+        user_id: user.id,
+        category: finalIssueType,
+        title: finalIssueType,
+        waste_type: finalIssueType,
+        description: description.trim(),
+        location_name: fullLocationName,
+        latitude: coords.lat,
+        longitude: coords.lng,
+        image_urls: imageUrls,
+        severity: finalSeverity,
+        status: "Pending",
+      };
+
+      const { data, error } = await supabase
+        .from("reports")
+        .insert([reportPayload])
+        .select("id")
+        .single();
+
+      if (error) {
+        throw new Error(`Failed to submit report: ${error.message}`);
+      }
+
+      if (!data?.id) {
+        throw new Error(
+          "The report was not returned after submission."
         );
       }
-    };
+
+      try {
+        const { data: adminProfiles } = await supabase
+          .from("profiles")
+          .select("id")
+          .eq("role", "admin");
+
+        if (adminProfiles && adminProfiles.length > 0) {
+          const notifications = adminProfiles.map((admin) => ({
+            user_id: admin.id,
+            title: "New Waste Report Submitted",
+            message: `A new ${issueType} report has been submitted at ${locationName.trim() || "Barangay Tankulan"}.`,
+            type: "new_report",
+            link_url: `/report/${data.id}`,
+            is_read: false,
+            created_at: new Date().toISOString(),
+          }));
+
+          await supabase.from("notifications").insert(notifications);
+        }
+      } catch (notifError) {
+        console.error(
+          "Failed to send admin notification:",
+          notifError
+        );
+      }
+
+      previews.forEach((url) => URL.revokeObjectURL(url));
+
+      setIssueType("");
+      setOtherIssue("");
+      setDescription("");
+      setImages([]);
+      setPreviews([]);
+
+      navigate(`/report/${data.id}`);
+    } catch (error) {
+      console.error("Failed to submit waste report:", error);
+
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Failed to submit report."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="mx-auto max-w-2xl rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
       <div className="flex items-center justify-between border-b border-slate-100 pb-4">
         <button
           type="button"
-          onClick={
-            handleBack
-          }
+          onClick={handleBack}
           className="rounded-xl p-2 text-slate-700 transition hover:bg-slate-100"
         >
-          <FiArrowLeft
-            size={20}
-          />
+          <FiArrowLeft size={20} />
         </button>
 
         <h1 className="text-lg font-black tracking-wide text-slate-900">
@@ -1029,84 +735,60 @@ export default function ReportIssue() {
 
       <div className="mt-6">
         <div className="flex items-start justify-between">
-          {STEPS.map(
-            (
-              step,
-              index
-            ) => {
-              const number =
-                index + 1;
+          {STEPS.map((step, index) => {
+            const number = index + 1;
+            const active = number === currentStep;
+            const completed = number < currentStep;
 
-              const active =
-                number ===
-                currentStep;
-
-              const completed =
-                number <
-                currentStep;
-
-              return (
-                <div
-                  key={step}
-                  className="flex flex-1 flex-col items-center"
-                >
-                  <div className="flex w-full items-center">
-                    {index >
-                      0 && (
-                      <div
-                        className={`h-0.5 flex-1 ${
-                          completed ||
-                          active
-                            ? "bg-emerald-700"
-                            : "bg-slate-200"
-                        }`}
-                      />
-                    )}
-
+            return (
+              <div
+                key={step}
+                className="flex flex-1 flex-col items-center"
+              >
+                <div className="flex w-full items-center">
+                  {index > 0 && (
                     <div
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-black ${
-                        active ||
-                        completed
-                          ? "bg-emerald-700 text-white"
-                          : "bg-slate-100 text-slate-400"
+                      className={`h-0.5 flex-1 ${
+                        completed || active
+                          ? "bg-emerald-700"
+                          : "bg-slate-200"
                       }`}
-                    >
-                      {completed ? (
-                        <FiCheck
-                          size={15}
-                        />
-                      ) : (
-                        number
-                      )}
-                    </div>
+                    />
+                  )}
 
-                    {index <
-                      STEPS.length -
-                        1 && (
-                      <div
-                        className={`h-0.5 flex-1 ${
-                          number <
-                          currentStep
-                            ? "bg-emerald-700"
-                            : "bg-slate-200"
-                        }`}
-                      />
-                    )}
-                  </div>
-
-                  <span
-                    className={`mt-2 text-[10px] font-bold ${
-                      active
-                        ? "text-emerald-800"
-                        : "text-slate-400"
+                  <div
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-black ${
+                      active || completed
+                        ? "bg-emerald-700 text-white"
+                        : "bg-slate-100 text-slate-400"
                     }`}
                   >
-                    {step}
-                  </span>
+                    {completed ? <FiCheck size={15} /> : number}
+                  </div>
+
+                  {index < STEPS.length - 1 && (
+                    <div
+                      className={`h-0.5 flex-1 ${
+                        number < currentStep
+                          ? "bg-emerald-700"
+                          : "bg-slate-200"
+                      }`}
+                    />
+                  )}
                 </div>
-              );
-            }
-          )}
+
+                <span
+                  className={`mt-2 text-[10px] font-bold ${
+                    active
+                      ? "text-emerald-800"
+                      : "text-slate-400"
+                  }`}
+                >
+                  {step}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -1117,8 +799,7 @@ export default function ReportIssue() {
       )}
 
       <div className="mt-7">
-        {currentStep ===
-          1 && (
+        {currentStep === 1 && (
           <div>
             <div className="mb-6">
               <h2 className="text-xl font-black text-slate-900">
@@ -1131,121 +812,94 @@ export default function ReportIssue() {
             </div>
 
             <div className="space-y-3">
-              {ISSUE_TYPES.map(
-                (type) => (
-                  <button
-                    key={
-                      type
+              {ISSUE_TYPES.map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => {
+                    setIssueType(type);
+                    setErrorMessage("");
+
+                    if (type !== "Others") {
+                      setOtherIssue("");
                     }
-                    type="button"
-                    onClick={() => {
-                      setIssueType(
-                        type
-                      );
-
-                      setErrorMessage(
-                        ""
-                      );
-
-                      if (
-                        type !==
-                        "Others"
-                      ) {
-                        setOtherIssue(
-                          ""
-                        );
-                      }
-                    }}
-                    className={`flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition ${
-                      issueType ===
-                      type
-                        ? "border-emerald-700 bg-emerald-50 ring-2 ring-emerald-100"
-                        : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/40"
+                  }}
+                  className={`flex w-full items-center gap-4 rounded-2xl border p-4 text-left transition ${
+                    issueType === type
+                      ? "border-emerald-700 bg-emerald-50 ring-2 ring-emerald-100"
+                      : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/40"
+                  }`}
+                >
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                      issueType === type
+                        ? "bg-emerald-700 text-white"
+                        : "bg-emerald-50 text-emerald-700"
                     }`}
                   >
-                    <div
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-                        issueType ===
-                        type
-                          ? "bg-emerald-700 text-white"
-                          : "bg-emerald-50 text-emerald-700"
-                      }`}
-                    >
-                      <FiTrash2
-                        size={20}
-                      />
-                    </div>
+                    <FiTrash2 size={20} />
+                  </div>
 
-                    <div className="flex-1">
-                      <p className="font-extrabold text-slate-900">
-                        {type}
+                  <div className="flex-1">
+                    <p className="font-extrabold text-slate-900">
+                      {type}
+                    </p>
+
+                    {type === "Illegal Dumping" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Waste dumped in open areas, roadsides, or unauthorized locations.
                       </p>
+                    )}
 
-                      {type ===
-                        "Illegal Dumping" && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Waste dumped in open areas, roadsides, or unauthorized locations.
-                        </p>
-                      )}
+                    {type === "Uncollected Garbage" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Garbage that has not been collected or has been left for several days.
+                      </p>
+                    )}
 
-                      {type ===
-                        "Uncollected Garbage" && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Garbage that has not been collected or has been left for several days.
-                        </p>
-                      )}
+                    {type === "Littering Spot" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Scattered wrappers, bottles, plastics, and other small waste.
+                      </p>
+                    )}
 
-                      {type ===
-                        "Littering Spot" && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Scattered wrappers, bottles, plastics, and other small waste.
-                        </p>
-                      )}
+                    {type === "Overflowing Trash Bin" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        A waste container that is already full or overflowing.
+                      </p>
+                    )}
 
-                      {type ===
-                        "Overflowing Trash Bin" && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          A waste container that is already full or overflowing.
-                        </p>
-                      )}
+                    {type === "Clogged Drainage Waste" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Waste blocking a drainage canal or preventing proper water flow.
+                      </p>
+                    )}
 
-                      {type ===
-                        "Clogged Drainage Waste" && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Waste blocking a drainage canal or preventing proper water flow.
-                        </p>
-                      )}
+                    {type === "Hazardous / Electronic Waste" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Batteries, electronics, chemicals, or other potentially hazardous waste.
+                      </p>
+                    )}
 
-                      {type ===
-                        "Hazardous / Electronic Waste" && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Batteries, electronics, chemicals, or other potentially hazardous waste.
-                        </p>
-                      )}
+                    {type === "Others" && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Select this if the waste concern is not listed above.
+                      </p>
+                    )}
+                  </div>
 
-                      {type ===
-                        "Others" && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Select this if the waste concern is not listed above.
-                        </p>
-                      )}
-                    </div>
-
-                    <div
-                      className={`h-5 w-5 rounded-full border-2 ${
-                        issueType ===
-                        type
-                          ? "border-emerald-700 bg-emerald-700 ring-4 ring-emerald-100"
-                          : "border-slate-300"
-                      }`}
-                    />
-                  </button>
-                )
-              )}
+                  <div
+                    className={`h-5 w-5 rounded-full border-2 ${
+                      issueType === type
+                        ? "border-emerald-700 bg-emerald-700 ring-4 ring-emerald-100"
+                        : "border-slate-300"
+                    }`}
+                  />
+                </button>
+              ))}
             </div>
 
-            {issueType ===
-              "Others" && (
+            {issueType === "Others" && (
               <div className="mt-5">
                 <label className="mb-2 block text-sm font-extrabold text-slate-800">
                   Please specify the waste issue
@@ -1253,14 +907,8 @@ export default function ReportIssue() {
 
                 <input
                   type="text"
-                  value={
-                    otherIssue
-                  }
-                  onChange={(e) =>
-                    setOtherIssue(
-                      e.target.value
-                    )
-                  }
+                  value={otherIssue}
+                  onChange={(e) => setOtherIssue(e.target.value)}
                   placeholder="Enter another waste issue"
                   maxLength={100}
                   className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100"
@@ -1270,8 +918,7 @@ export default function ReportIssue() {
           </div>
         )}
 
-        {currentStep ===
-          2 && (
+        {currentStep === 2 && (
           <div>
             <div className="mb-6">
               <h2 className="text-xl font-black text-slate-900">
@@ -1289,27 +936,19 @@ export default function ReportIssue() {
 
             <textarea
               rows={7}
-              value={
-                description
-              }
-              onChange={(e) =>
-                setDescription(
-                  e.target.value
-                )
-              }
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
               placeholder="Example: A pile of household garbage was dumped beside the road. It includes plastic bags, bottles, food waste, and cartons."
               className="w-full resize-none rounded-2xl border border-slate-300 p-4 text-sm text-slate-800 outline-none transition focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100"
             />
 
             <p className="mt-2 text-right text-xs font-semibold text-slate-400">
-              {description.length}
-              /500
+              {description.length}/500
             </p>
           </div>
         )}
 
-        {currentStep ===
-          3 && (
+        {currentStep === 3 && (
           <div>
             <div className="mb-6">
               <h2 className="text-xl font-black text-slate-900">
@@ -1323,21 +962,12 @@ export default function ReportIssue() {
 
             <button
               type="button"
-              onClick={() =>
-                setShowCamera(
-                  true
-                )
-              }
-              disabled={
-                images.length >=
-                5
-              }
+              onClick={() => setShowCamera(true)}
+              disabled={images.length >= 5}
               className="flex w-full flex-col items-center justify-center rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50/50 px-5 py-10 text-center transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-700 text-white">
-                <FiCamera
-                  size={27}
-                />
+                <FiCamera size={27} />
               </div>
 
               <span className="mt-4 font-black text-slate-900">
@@ -1400,7 +1030,7 @@ export default function ReportIssue() {
                   </p>
 
                   <p className="mt-1 text-xs leading-relaxed text-emerald-800">
-                    The captured photo is classified by the TensorFlow.js model to estimate the waste severity level.
+                    The captured photo is analyzed to estimate the risk level of the visible waste concern.
                   </p>
                 </div>
               </div>
@@ -1409,7 +1039,7 @@ export default function ReportIssue() {
             {(analyzingAI || pictureSeverity) && (
               <div className="mt-5">
                 <label className="mb-2 block text-center text-xs font-extrabold text-slate-900">
-                  TensorFlow.js Severity Assessment
+                  Risk Assessment
                 </label>
 
                 <div
@@ -1421,8 +1051,8 @@ export default function ReportIssue() {
                 >
                   <p className="text-[10px] font-extrabold uppercase tracking-wider opacity-70">
                     {analyzingAI
-                      ? "Classifying Image with TensorFlow.js..."
-                      : "TensorFlow.js Image Classification"}
+                      ? "Assessing Image..."
+                      : "Risk Assessment Result"}
                   </p>
 
                   {analyzingAI ? (
@@ -1433,7 +1063,7 @@ export default function ReportIssue() {
                     pictureSeverity && (
                       <>
                         <h4 className="mt-1 text-lg font-black">
-                          {pictureSeverity.level}
+                          {getRiskLabel(pictureSeverity.level)}
                         </h4>
 
                         <p className="mt-1 text-xs font-semibold leading-relaxed">
@@ -1454,8 +1084,7 @@ export default function ReportIssue() {
           </div>
         )}
 
-        {currentStep ===
-          4 && (
+        {currentStep === 4 && (
           <div>
             <div className="mb-6">
               <h2 className="text-xl font-black text-slate-900">
@@ -1468,17 +1097,9 @@ export default function ReportIssue() {
             </div>
 
             <LocationPicker
-              selectedLat={
-                coords.lat ??
-                undefined
-              }
-              selectedLng={
-                coords.lng ??
-                undefined
-              }
-              onLocationChange={
-                handleLocationChange
-              }
+              selectedLat={coords.lat ?? undefined}
+              selectedLng={coords.lng ?? undefined}
+              onLocationChange={handleLocationChange}
             />
 
             {locationName && (
@@ -1495,9 +1116,7 @@ export default function ReportIssue() {
                     </p>
 
                     <p className="mt-1 text-sm font-bold text-slate-800">
-                      {
-                        locationName
-                      }
+                      {locationName}
                     </p>
                   </div>
                 </div>
@@ -1511,14 +1130,8 @@ export default function ReportIssue() {
 
               <textarea
                 rows={3}
-                value={
-                  locationDetails
-                }
-                onChange={(e) =>
-                  setLocationDetails(
-                    e.target.value
-                  )
-                }
+                value={locationDetails}
+                onChange={(e) => setLocationDetails(e.target.value)}
                 placeholder="Example: Beside the basketball court, near the waiting shed, behind the barangay road..."
                 className="w-full resize-none rounded-2xl border border-slate-300 p-4 text-sm text-slate-800 outline-none transition focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100"
               />
@@ -1526,8 +1139,7 @@ export default function ReportIssue() {
           </div>
         )}
 
-        {currentStep ===
-          5 && (
+        {currentStep === 5 && (
           <div>
             <div className="mb-6">
               <h2 className="text-xl font-black text-slate-900">
@@ -1546,9 +1158,7 @@ export default function ReportIssue() {
                 </p>
 
                 <p className="mt-1 font-extrabold text-slate-900">
-                  {
-                    finalIssueType
-                  }
+                  {finalIssueType}
                 </p>
               </div>
 
@@ -1565,9 +1175,7 @@ export default function ReportIssue() {
                     </p>
 
                     <p className="mt-2 text-sm leading-relaxed text-slate-700">
-                      {
-                        description
-                      }
+                      {description}
                     </p>
                   </div>
                 </div>
@@ -1586,16 +1194,12 @@ export default function ReportIssue() {
                     </p>
 
                     <p className="mt-2 text-sm font-bold text-slate-800">
-                      {
-                        locationName
-                      }
+                      {locationName}
                     </p>
 
                     {locationDetails && (
                       <p className="mt-1 text-xs text-slate-500">
-                        {
-                          locationDetails
-                        }
+                        {locationDetails}
                       </p>
                     )}
                   </div>
@@ -1608,21 +1212,14 @@ export default function ReportIssue() {
                 </p>
 
                 <div className="mt-3 grid grid-cols-3 gap-2">
-                  {previews.map(
-                    (
-                      src,
-                      index
-                    ) => (
-                      <img
-                        key={`${src}-review-${index}`}
-                        src={
-                          src
-                        }
-                        alt={`Waste evidence ${index + 1}`}
-                        className="h-24 w-full rounded-xl object-cover"
-                      />
-                    )
-                  )}
+                  {previews.map((src, index) => (
+                    <img
+                      key={`${src}-review-${index}`}
+                      src={src}
+                      alt={`Waste evidence ${index + 1}`}
+                      className="h-24 w-full rounded-xl object-cover"
+                    />
+                  ))}
                 </div>
               </div>
 
@@ -1633,21 +1230,17 @@ export default function ReportIssue() {
                   )}`}
                 >
                   <p className="text-xs font-black uppercase tracking-wide opacity-70">
-                    TensorFlow.js Severity Prediction
+                    Risk Assessment
                   </p>
 
                   <div className="mt-2 flex items-center justify-between gap-4">
                     <div>
                       <p className="text-xl font-black">
-                        {
-                          pictureSeverity.level
-                        }
+                        {getRiskLabel(pictureSeverity.level)}
                       </p>
 
                       <p className="mt-1 text-xs font-semibold leading-relaxed">
-                        {
-                          pictureSeverity.explanation
-                        }
+                        {pictureSeverity.explanation}
                       </p>
 
                       {pictureSeverity.confidence !== undefined && (
@@ -1659,7 +1252,7 @@ export default function ReportIssue() {
                   </div>
 
                   <p className="mt-3 border-t border-current/10 pt-3 text-[11px] font-semibold opacity-70">
-                    The prediction is based on the exported TensorFlow.js image classification model.
+                    The risk level is based on the analysis of the captured waste photo.
                   </p>
                 </div>
               )}
@@ -1669,33 +1262,24 @@ export default function ReportIssue() {
       </div>
 
       <div className="mt-8 border-t border-slate-100 pt-5">
-        {currentStep <
-          5 ? (
+        {currentStep < 5 ? (
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={
-                handleBack
-              }
+              onClick={handleBack}
               className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-extrabold text-slate-700 transition hover:bg-slate-50"
             >
-              <FiChevronLeft
-                size={18}
-              />
+              <FiChevronLeft size={18} />
               Back
             </button>
 
             <button
               type="button"
-              onClick={
-                handleNext
-              }
+              onClick={handleNext}
               className="flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-800"
             >
               Next
-              <FiChevronRight
-                size={18}
-              />
+              <FiChevronRight size={18} />
             </button>
           </div>
         ) : (
@@ -1703,52 +1287,31 @@ export default function ReportIssue() {
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={
-                  handleBack
-                }
-                disabled={
-                  submitting ||
-                  savingDraft
-                }
+                onClick={handleBack}
+                disabled={submitting || savingDraft}
                 className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-sm font-extrabold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
               >
-                <FiChevronLeft
-                  size={18}
-                />
+                <FiChevronLeft size={18} />
                 Back
               </button>
 
               <button
                 type="button"
-                onClick={
-                  handleSubmit
-                }
-                disabled={
-                  submitting ||
-                  savingDraft
-                }
+                onClick={handleSubmit}
+                disabled={submitting || savingDraft}
                 className="rounded-xl bg-emerald-700 px-4 py-3.5 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-800 disabled:opacity-50"
               >
-                {submitting
-                  ? "Submitting..."
-                  : "Submit Report"}
+                {submitting ? "Submitting..." : "Submit Report"}
               </button>
             </div>
 
             <button
               type="button"
-              onClick={
-                handleSaveDraft
-              }
-              disabled={
-                savingDraft ||
-                submitting
-              }
+              onClick={handleSaveDraft}
+              disabled={savingDraft || submitting}
               className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-extrabold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
             >
-              {savingDraft
-                ? "Saving Draft..."
-                : "Save as Draft"}
+              {savingDraft ? "Saving Draft..." : "Save as Draft"}
             </button>
           </div>
         )}
@@ -1756,14 +1319,8 @@ export default function ReportIssue() {
 
       {showCamera && (
         <CameraCapture
-          onCapture={
-            handleCameraCapture
-          }
-          onClose={() =>
-            setShowCamera(
-              false
-            )
-          }
+          onCapture={handleCameraCapture}
+          onClose={() => setShowCamera(false)}
         />
       )}
     </div>

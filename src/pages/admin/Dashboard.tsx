@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
@@ -21,6 +22,7 @@ interface ReportRecord {
   waste_type: string | null;
   location_name: string | null;
   status: string;
+  severity: string | null;
   created_at: string;
   profiles?: {
     full_name?: string | null;
@@ -135,7 +137,7 @@ export default function AdminDashboard() {
         supabase
           .from("reports")
           .select(
-            "id, title, waste_type, location_name, status, created_at, profiles(full_name)"
+            "id, title, waste_type, location_name, status, severity, created_at, profiles(full_name)"
           )
           .not("status", "in", '("Resolved","Rejected")')
           .order("created_at", { ascending: false })
@@ -229,6 +231,29 @@ export default function AdminDashboard() {
           personnel_name: assignment?.personnel_name || null,
         };
       }) as ReportRecord[];
+
+      const riskOrder: Record<string, number> = {
+        high: 1,
+        moderate: 2,
+        low: 3,
+      };
+
+      const sortedReports = [...mappedReports].sort((a, b) => {
+        const riskA =
+          riskOrder[(a.severity || "").toLowerCase()] ?? 4;
+
+        const riskB =
+          riskOrder[(b.severity || "").toLowerCase()] ?? 4;
+
+        if (riskA !== riskB) {
+          return riskA - riskB;
+        }
+
+        return (
+          new Date(b.created_at).getTime() -
+          new Date(a.created_at).getTime()
+        );
+      });
 
       const pendingCompletionRows =
         pendingCompletionsResponse.data || [];
@@ -331,7 +356,7 @@ export default function AdminDashboard() {
         0
       );
 
-      setReports(mappedReports);
+      setReports(sortedReports);
       setRecentResidents(residentRows);
       setPendingCompletions(mappedPendingCompletions);
 
@@ -404,6 +429,36 @@ export default function AdminDashboard() {
       default:
         return "bg-slate-100 text-slate-700 border-slate-200";
     }
+  };
+
+  const getRiskClass = (severity: string | null) => {
+    switch ((severity || "").toLowerCase()) {
+      case "high":
+        return "bg-red-100 text-red-800 border-red-200";
+
+      case "moderate":
+        return "bg-amber-100 text-amber-800 border-amber-200";
+
+      case "low":
+        return "bg-emerald-100 text-emerald-800 border-emerald-200";
+
+      default:
+        return "bg-slate-100 text-slate-600 border-slate-200";
+    }
+  };
+
+  const formatRisk = (severity: string | null) => {
+    if (!severity) {
+      return "Not Assessed";
+    }
+
+    const normalized = severity.toLowerCase();
+
+    if (normalized === "high") return "High Risk";
+    if (normalized === "moderate") return "Moderate Risk";
+    if (normalized === "low") return "Low Risk";
+
+    return severity;
   };
 
   const formatDate = (value: string) =>
@@ -805,7 +860,7 @@ export default function AdminDashboard() {
                   </h2>
 
                   <p className="text-sm font-medium text-slate-500 mt-1">
-                    Latest reports submitted by residents.
+                    Latest reports submitted by users, arranged by risk level.
                   </p>
                 </div>
 
@@ -828,6 +883,10 @@ export default function AdminDashboard() {
                       </th>
 
                       <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">
+                        Risk Level
+                      </th>
+
+                      <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">
                         Location
                       </th>
 
@@ -839,8 +898,10 @@ export default function AdminDashboard() {
                         Person in Charge
                       </th>
 
-                      <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">Date</th>
-                      <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">Action</th>
+                      <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">
+                        Date
+                      </th>
+
                       <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">
                         Action
                       </th>
@@ -851,7 +912,7 @@ export default function AdminDashboard() {
                     {loading ? (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={7}
                           className="px-5 py-10 text-center text-sm font-semibold text-slate-500"
                         >
                           Loading recent reports...
@@ -860,7 +921,7 @@ export default function AdminDashboard() {
                     ) : reports.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={7}
                           className="px-5 py-10 text-center text-sm font-semibold text-slate-500"
                         >
                           No reports available.
@@ -884,8 +945,18 @@ export default function AdminDashboard() {
 
                             <p className="text-xs font-medium text-slate-500 mt-1">
                               {report.profiles?.full_name ||
-                                "Anonymous Resident"}
+                                "Anonymous User"}
                             </p>
+                          </td>
+
+                          <td className="px-5 py-4">
+                            <span
+                              className={`inline-flex whitespace-nowrap rounded-full border px-3 py-1 text-xs font-black ${getRiskClass(
+                                report.severity
+                              )}`}
+                            >
+                              {formatRisk(report.severity)}
+                            </span>
                           </td>
 
                           <td className="px-5 py-4 text-sm font-semibold text-slate-700">
@@ -927,8 +998,16 @@ export default function AdminDashboard() {
                           <td className="px-5 py-4 text-sm font-semibold text-slate-600 whitespace-nowrap">
                             {formatDate(report.created_at)}
                           </td>
+
                           <td className="px-5 py-4">
-                            <button type="button" onClick={(e) => { e.stopPropagation(); handleDismissFromRecent(report.id); }} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-black text-rose-700 hover:bg-rose-100">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDismissFromRecent(report.id);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-black text-rose-700 hover:bg-rose-100"
+                            >
                               <FiTrash2 size={12} />
                               Remove
                             </button>
@@ -1060,7 +1139,7 @@ export default function AdminDashboard() {
                       </p>
 
                       <p className="text-xs font-medium text-slate-500">
-                        View resident accounts.
+                        View user accounts.
                       </p>
                     </div>
                   </div>
@@ -1078,11 +1157,11 @@ export default function AdminDashboard() {
             <div className="flex items-center justify-between gap-4 p-5 border-b border-slate-100">
               <div>
                 <h2 className="text-lg font-black text-slate-900">
-                  Recent Resident Registrations
+                  Recent User Registrations
                 </h2>
 
                 <p className="text-sm font-medium text-slate-500 mt-1">
-                  Latest resident accounts in CERMS.
+                  Latest user accounts in CERMS.
                 </p>
               </div>
 
@@ -1101,7 +1180,7 @@ export default function AdminDashboard() {
                 <thead>
                   <tr className="border-b border-slate-100">
                     <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">
-                      Resident
+                      User
                     </th>
 
                     <th className="px-5 py-3 text-left text-xs font-black uppercase tracking-wide text-slate-500">
@@ -1125,7 +1204,7 @@ export default function AdminDashboard() {
                         colSpan={4}
                         className="px-5 py-10 text-center text-sm font-semibold text-slate-500"
                       >
-                        Loading resident registrations...
+                        Loading user registrations...
                       </td>
                     </tr>
                   ) : recentResidents.length === 0 ? (
@@ -1134,7 +1213,7 @@ export default function AdminDashboard() {
                         colSpan={4}
                         className="px-5 py-10 text-center text-sm font-semibold text-slate-500"
                       >
-                        No resident registrations found.
+                        No user registrations found.
                       </td>
                     </tr>
                   ) : (
@@ -1146,7 +1225,7 @@ export default function AdminDashboard() {
                         <td className="px-5 py-4">
                           <div className="font-black text-slate-900">
                             {resident.full_name ||
-                              "Unnamed Resident"}
+                              "Unnamed User"}
                           </div>
 
                           <div className="text-xs font-medium text-slate-500 mt-1">

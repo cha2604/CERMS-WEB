@@ -1,3 +1,4 @@
+
 import {
   useEffect,
   useMemo,
@@ -93,6 +94,15 @@ interface StatusHistory {
   changed_at: string;
 }
 
+interface CompletionProof {
+  id: string;
+  report_id: string;
+  proof_image_url: string;
+  verification_status: string;
+  submitted_at: string;
+  action_taken: string | null;
+}
+
 interface ExifData {
   dateTaken: string | null;
   device: string | null;
@@ -166,9 +176,6 @@ function getStatusBadgeClass(status: string) {
 
 function getSeverityClass(severity?: string | null) {
   switch ((severity || "").toLowerCase()) {
-    case "critical":
-      return "bg-red-50 text-red-800 border-red-200";
-
     case "high":
       return "bg-orange-50 text-orange-800 border-orange-200";
 
@@ -299,6 +306,8 @@ export default function AdminReportDetails() {
   const [assignment, setAssignment] = useState<Assignment | null>(null);
   const [history, setHistory] = useState<StatusHistory[]>([]);
   const [staffPersonnel, setStaffPersonnel] = useState<StaffPersonnel[]>([]);
+  const [completionProof, setCompletionProof] =
+    useState<CompletionProof | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [staffLoading, setStaffLoading] = useState(true);
@@ -337,6 +346,36 @@ export default function AdminReportDetails() {
 
     if (!error) {
       setHistory((data || []) as StatusHistory[]);
+    }
+  };
+
+  const loadVerifiedCompletion = async (reportId: string) => {
+    try {
+      const { data, error } = await supabase
+        .from("report_completions")
+        .select(
+          "id, report_id, proof_image_url, verification_status, submitted_at, action_taken"
+        )
+        .eq("report_id", reportId)
+        .eq("verification_status", "Verified")
+        .order("submitted_at", {
+          ascending: false,
+        })
+        .limit(1)
+        .maybeSingle();
+
+      if (error) {
+        throw error;
+      }
+
+      setCompletionProof(data as CompletionProof | null);
+    } catch (completionError) {
+      console.error(
+        "Failed to load verified completion photo:",
+        completionError
+      );
+
+      setCompletionProof(null);
     }
   };
 
@@ -419,12 +458,23 @@ export default function AdminReportDetails() {
       setReport(loaded);
       setRejectionReason(loaded.rejection_reason || "");
       setRemarksInput(loaded.remarks || "");
+
+      if (normalizeStatus(loaded.status) === "Resolved") {
+        await loadVerifiedCompletion(loaded.id);
+      } else {
+        setCompletionProof(null);
+      }
+    } else if (error) {
+      console.error("Failed to refresh report:", error);
     }
   };
 
   useEffect(() => {
+    let cancelled = false;
+
     async function fetchReportDetails() {
       if (!id) {
+        setLoading(false);
         return;
       }
 
@@ -434,10 +484,15 @@ export default function AdminReportDetails() {
 
         await refreshReport();
 
+        if (cancelled) {
+          return;
+        }
+
         await Promise.all([
           loadAssignment(id),
           loadHistory(id),
           loadStaffPersonnel(),
+          loadVerifiedCompletion(id),
         ]);
       } catch (loadError) {
         console.error("Failed to load report details:", loadError);
@@ -448,11 +503,17 @@ export default function AdminReportDetails() {
             : "Failed to load report details."
         );
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
     fetchReportDetails();
+
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   useEffect(() => {
@@ -497,6 +558,18 @@ export default function AdminReportDetails() {
           refreshReport();
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "report_completions",
+          filter: `report_id=eq.${id}`,
+        },
+        () => {
+          loadVerifiedCompletion(id);
+        }
+      )
       .subscribe();
 
     return () => {
@@ -508,6 +581,7 @@ export default function AdminReportDetails() {
     const urls = report?.image_urls || [];
 
     if (urls.length === 0) {
+      setExifByImage({});
       return;
     }
 
@@ -587,7 +661,7 @@ export default function AdminReportDetails() {
       id: `submitted-${report?.id || "report"}`,
       report_id: report?.id || "",
       status: "Submitted",
-      note: "Report submitted by resident",
+      note: "Report submitted by user",
       changed_by: report?.user_id || null,
       changed_at: report?.created_at || new Date().toISOString(),
     };
@@ -981,7 +1055,7 @@ export default function AdminReportDetails() {
   const isResolved = currentStatus === "Resolved";
 
   const reporterName =
-    report.profiles?.full_name || "Unknown Resident";
+    report.profiles?.full_name || "Unknown User";
 
   const reporterContact =
     report.profiles?.contact_number || "Not provided";
@@ -1172,7 +1246,7 @@ export default function AdminReportDetails() {
                   >
                     <img
                       src={mainImage || ""}
-                      alt="Evidence"
+                      alt="Original report evidence"
                       className="h-[360px] w-full bg-slate-900 object-contain"
                     />
                   </button>
@@ -1191,6 +1265,7 @@ export default function AdminReportDetails() {
                       >
                         <img
                           src={image}
+                          alt={`Submitted evidence ${index + 1}`}
                           className="h-16 w-full object-cover"
                         />
                       </button>
@@ -1253,12 +1328,117 @@ export default function AdminReportDetails() {
                 </div>
               )}
             </section>
+
+            {isResolved && (
+              <section className="rounded-3xl border border-emerald-200 bg-white p-6 shadow-sm">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                    Verified Cleanup Evidence
+                  </p>
+
+                  <h2 className="mt-1 text-xl font-black text-slate-900">
+                    Before and After Cleanup
+                  </h2>
+
+                  <p className="mt-1 text-sm font-medium text-slate-500">
+                    Original report photo and verified Staff completion photo.
+                  </p>
+                </div>
+
+                <div className="mt-6 grid gap-6 lg:grid-cols-2">
+                  <div>
+                    <h3 className="mb-3 text-sm font-black text-slate-700">
+                      BEFORE CLEANUP
+                    </h3>
+
+                    {report.image_urls?.[0] ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedImage(report.image_urls?.[0] || null)
+                        }
+                        className="block w-full overflow-hidden rounded-2xl border border-slate-200 bg-slate-100"
+                      >
+                        <img
+                          src={report.image_urls[0]}
+                          alt="Original waste concern"
+                          className="h-80 w-full object-contain"
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex h-80 items-center justify-center rounded-2xl bg-slate-100 text-sm text-slate-400">
+                        No original photo available.
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <h3 className="mb-3 text-sm font-black text-emerald-700">
+                      AFTER CLEANUP
+                    </h3>
+
+                    {completionProof?.proof_image_url ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedImage(completionProof.proof_image_url)
+                          }
+                          className="block w-full overflow-hidden rounded-2xl border border-emerald-200 bg-slate-100"
+                        >
+                          <img
+                            src={completionProof.proof_image_url}
+                            alt="Verified Staff cleanup evidence"
+                            className="h-80 w-full object-contain"
+                          />
+                        </button>
+
+                        <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                          <p className="text-xs font-black text-emerald-800">
+                            <FiClock className="mr-1 inline" />
+                            Verified Completion
+                          </p>
+
+                          <p className="mt-1 text-xs font-semibold text-emerald-700">
+                            Submitted: {formatDateTime(completionProof.submitted_at)}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex h-80 flex-col items-center justify-center rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-5 text-center">
+                        <FiClock size={28} className="text-amber-600" />
+
+                        <p className="mt-3 text-sm font-black text-amber-800">
+                          Completion Photo Not Available
+                        </p>
+
+                        <p className="mt-1 text-xs text-amber-700">
+                          No verified Staff completion photo was found for this report.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {completionProof?.action_taken && (
+                  <div className="mt-5 rounded-2xl bg-slate-50 p-4">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Staff Action Taken
+                    </p>
+
+                    <p className="mt-2 whitespace-pre-wrap text-sm font-medium leading-7 text-slate-700">
+                      {completionProof.action_taken}
+                    </p>
+                  </div>
+                )}
+              </section>
+            )}
           </div>
 
           <div className="space-y-6">
             <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
               <h2 className="font-black text-slate-900">
-                Resident Information
+                User Information
               </h2>
 
               <div className="mt-5 space-y-4 text-sm">

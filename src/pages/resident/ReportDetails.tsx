@@ -1,3 +1,4 @@
+
 import {
   useEffect,
   useRef,
@@ -71,6 +72,14 @@ interface ReportDetail {
   created_at: string;
 }
 
+interface CompletionProof {
+  id: string;
+  report_id: string;
+  proof_image_url: string;
+  verification_status: string;
+  submitted_at: string;
+}
+
 interface StatusHistory {
   id: string;
   report_id: string;
@@ -80,697 +89,455 @@ interface StatusHistory {
   changed_at: string;
 }
 
-function normalizeStatus(
-  status: string
-) {
-  return status === "On-going"
-    ? "Ongoing"
-    : status;
+function normalizeStatus(status: string) {
+  return status === "On-going" ? "Ongoing" : status;
 }
 
-function formatDateTime(
-  value: string
-) {
-  return new Date(
-    value
-  ).toLocaleString(
-    "en-US",
-    {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: true,
-    }
-  );
+function formatDateTime(value: string) {
+  return new Date(value).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
 }
 
-function formatDate(
-  value: string
-) {
-  return new Date(
-    value
-  ).toLocaleDateString(
-    "en-US",
-    {
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }
-  );
+function formatDate(value: string) {
+  return new Date(value).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
-function getStatusBadgeClass(
-  status: string
-) {
-  switch (
-    normalizeStatus(
-      status
-    )
-  ) {
+function getStatusBadgeClass(status: string) {
+  switch (normalizeStatus(status)) {
     case "Pending":
       return "border-amber-200 bg-amber-50 text-amber-700";
-
     case "Ongoing":
       return "border-blue-200 bg-blue-50 text-blue-700";
-
     case "Resolved":
       return "border-emerald-200 bg-emerald-50 text-emerald-700";
-
     case "Rejected":
       return "border-rose-200 bg-rose-50 text-rose-700";
-
     default:
       return "border-slate-200 bg-slate-50 text-slate-600";
   }
 }
 
-function getSeverityBadgeClass(
-  severity?: string | null
-) {
-  switch (
-    (
-      severity || ""
-    ).toLowerCase()
-  ) {
+function getSeverityBadgeClass(severity?: string | null) {
+  switch ((severity || "").toLowerCase()) {
     case "high":
       return "border-rose-200 bg-rose-50 text-rose-700";
-
     case "moderate":
       return "border-amber-200 bg-amber-50 text-amber-700";
-
     case "low":
       return "border-emerald-200 bg-emerald-50 text-emerald-700";
-
     case "none":
       return "border-slate-200 bg-slate-50 text-slate-600";
-
     default:
       return "border-slate-200 bg-slate-50 text-slate-600";
   }
 }
 
 export default function ReportDetails() {
-  const { id } =
-    useParams<{
-      id: string;
-    }>();
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const navigate =
-    useNavigate();
+  const timelineRef = useRef<HTMLDivElement>(null);
 
-  const [searchParams] =
-    useSearchParams();
+  const [report, setReport] = useState<ReportDetail | null>(null);
+  const [history, setHistory] = useState<StatusHistory[]>([]);
+  const [completionProof, setCompletionProof] = useState<CompletionProof | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [proofLoading, setProofLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
 
-  const timelineRef =
-    useRef<HTMLDivElement>(
-      null
-    );
+  const [editData, setEditData] = useState({
+    waste_type: "",
+    description: "",
+    location_name: "",
+  });
 
-  const [
-    report,
-    setReport,
-  ] =
-    useState<ReportDetail | null>(
-      null
-    );
+  const loadReportHistory = async (reportId: string) => {
+    try {
+      setHistoryLoading(true);
 
-  const [
-    history,
-    setHistory,
-  ] =
-    useState<
-      StatusHistory[]
-    >([]);
+      const { data, error } = await supabase
+        .from("report_status_history")
+        .select("id, report_id, status, note, changed_by, changed_at")
+        .eq("report_id", reportId)
+        .order("changed_at", { ascending: true });
 
-  const [
-    loading,
-    setLoading,
-  ] =
-    useState(true);
-
-  const [
-    historyLoading,
-    setHistoryLoading,
-  ] =
-    useState(false);
-
-  const [
-    errorMsg,
-    setErrorMsg,
-  ] =
-    useState("");
-
-  const [
-    editing,
-    setEditing,
-  ] =
-    useState(false);
-
-  const [
-    saving,
-    setSaving,
-  ] =
-    useState(false);
-
-  const [
-    saveMessage,
-    setSaveMessage,
-  ] =
-    useState("");
-
-  const [
-    saveError,
-    setSaveError,
-  ] =
-    useState("");
-
-  const [
-    editData,
-    setEditData,
-  ] =
-    useState({
-      waste_type: "",
-      description: "",
-      location_name: "",
-    });
-
-  const loadReportHistory =
-    async (
-      reportId: string
-    ) => {
-      try {
-        setHistoryLoading(
-          true
-        );
-
-        const {
-          data,
-          error,
-        } =
-          await supabase
-            .from(
-              "report_status_history"
-            )
-            .select(
-              "id, report_id, status, note, changed_by, changed_at"
-            )
-            .eq(
-              "report_id",
-              reportId
-            )
-            .order(
-              "changed_at",
-              {
-                ascending:
-                  true,
-              }
-            );
-
-        if (error) {
-          throw error;
-        }
-
-        setHistory(
-          (data ||
-            []) as StatusHistory[]
-        );
-      } catch (error) {
-        console.error(
-          "Failed to load report timeline:",
-          error
-        );
-
-        setHistory([]);
-      } finally {
-        setHistoryLoading(
-          false
-        );
+      if (error) {
+        throw error;
       }
-    };
+
+      setHistory((data || []) as StatusHistory[]);
+    } catch (error) {
+      console.error("Failed to load report timeline:", error);
+      setHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const loadCompletionProof = async (reportId: string) => {
+    try {
+      setProofLoading(true);
+
+      const { data, error } = await supabase
+        .from("report_completions")
+        .select("id, report_id, proof_image_url, verification_status, submitted_at")
+        .eq("report_id", reportId)
+        .eq("verification_status", "Verified")
+        .order("submitted_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (error) {
+        throw error;
+      }
+
+      setCompletionProof(data as CompletionProof | null);
+    } catch (error) {
+      console.error("Failed to load verified cleanup photo:", error);
+      setCompletionProof(null);
+    } finally {
+      setProofLoading(false);
+    }
+  };
 
   useEffect(() => {
-    async function fetchReportDetails() {
-      if (!id) {
-        setErrorMsg(
-          "Report ID is missing."
-        );
+    if (!id) {
+      setErrorMsg("Report ID is missing.");
+      setLoading(false);
+      return;
+    }
 
-        setLoading(
-          false
-        );
+    let active = true;
 
-        return;
-      }
-
+    const fetchReportDetails = async (showLoader = false) => {
       try {
-        setLoading(
-          true
-        );
+        if (showLoader && active) {
+          setLoading(true);
+        }
 
-        setErrorMsg(
-          ""
-        );
-
-        const {
-          data,
-          error,
-        } =
-          await supabase
-            .from(
-              "reports"
-            )
-            .select(
-              "id, title, waste_type, description, image_urls, latitude, longitude, location_name, severity, status, rejection_reason, remarks, created_at"
-            )
-            .eq(
-              "id",
-              id
-            )
-            .single();
+        const { data, error } = await supabase
+          .from("reports")
+          .select(
+            "id, title, waste_type, description, image_urls, latitude, longitude, location_name, severity, status, rejection_reason, remarks, created_at"
+          )
+          .eq("id", id)
+          .single();
 
         if (error) {
           throw error;
         }
 
-        const currentReport =
-          data as ReportDetail;
+        if (!active) return;
 
-        setReport(
-          currentReport
-        );
+        const currentReport = data as ReportDetail;
+
+        setReport(currentReport);
 
         setEditData({
-          waste_type:
-            currentReport.waste_type ||
-            currentReport.title ||
-            "",
-
-          description:
-            currentReport.description ||
-            "",
-
+          waste_type: currentReport.waste_type || currentReport.title || "",
+          description: currentReport.description || "",
           location_name:
             currentReport.location_name ||
             "Barangay Tankulan, Manolo Fortich",
         });
 
-        await loadReportHistory(
-          id
-        );
+        if (normalizeStatus(currentReport.status) === "Resolved") {
+          await loadCompletionProof(id);
+        } else {
+          setCompletionProof(null);
+          setProofLoading(false);
+        }
+
+        await loadReportHistory(id);
       } catch (error) {
-        console.error(
-          "Failed to fetch report details:",
-          error
-        );
+        console.error("Failed to fetch report details:", error);
 
-        setErrorMsg(
-          "Couldn't load report details."
-        );
+        if (active) {
+          setErrorMsg("Couldn't load report details.");
+        }
       } finally {
-        setLoading(
-          false
-        );
+        if (active) {
+          setLoading(false);
+        }
       }
-    }
+    };
 
-    fetchReportDetails();
+    fetchReportDetails(true);
+
+    const channel = supabase
+      .channel(`user-report-details-${id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "reports",
+          filter: `id=eq.${id}`,
+        },
+        () => {
+          fetchReportDetails();
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "report_completions",
+          filter: `report_id=eq.${id}`,
+        },
+        () => {
+          fetchReportDetails();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
   }, [id]);
 
   useEffect(() => {
-    if (
-      loading ||
-      !report
-    ) {
+    if (loading || !report) {
       return;
     }
 
-    if (
-      searchParams.get(
-        "view"
-      ) !== "timeline"
-    ) {
+    if (searchParams.get("view") !== "timeline") {
       return;
     }
 
-    const timer =
-      window.setTimeout(
-        () => {
-          timelineRef.current?.scrollIntoView(
-            {
-              behavior:
-                "smooth",
-              block:
-                "start",
-            }
-          );
-        },
-        300
-      );
+    const timer = window.setTimeout(() => {
+      timelineRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 300);
 
     return () => {
-      window.clearTimeout(
-        timer
-      );
+      window.clearTimeout(timer);
     };
-  }, [
-    loading,
-    report,
-    searchParams,
-  ]);
+  }, [loading, report, searchParams]);
 
   const handleDelete = async () => {
     if (!report || !id) return;
-    if (!window.confirm("Delete this resolved report? This cannot be undone.")) return;
+
+    if (
+      !window.confirm(
+        "Delete this resolved report? This cannot be undone."
+      )
+    ) {
+      return;
+    }
+
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) { setSaveError("Please log in again."); return; }
-      const { error } = await supabase.from("reports").delete().eq("id", id).eq("user_id", user.id);
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setSaveError("Please log in again.");
+        return;
+      }
+
+      const { error } = await supabase
+        .from("reports")
+        .delete()
+        .eq("id", id)
+        .eq("user_id", user.id);
+
       if (error) throw error;
+
       navigate("/my-reports");
-    } catch (e) {
-      setSaveError(e instanceof Error ? e.message : "Failed to delete report.");
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? error.message
+          : "Failed to delete report."
+      );
     }
   };
 
-  const handleStartEditing =
-    () => {
-      if (
-        !report ||
-        normalizeStatus(
-          report.status
-        ) !== "Pending"
-      ) {
+  const handleStartEditing = () => {
+    if (!report || normalizeStatus(report.status) !== "Pending") {
+      return;
+    }
+
+    setEditData({
+      waste_type: report.waste_type || report.title || "",
+      description: report.description || "",
+      location_name:
+        report.location_name || "Barangay Tankulan, Manolo Fortich",
+    });
+
+    setSaveMessage("");
+    setSaveError("");
+    setEditing(true);
+  };
+
+  const handleCancelEditing = () => {
+    if (!report) return;
+
+    setEditData({
+      waste_type: report.waste_type || report.title || "",
+      description: report.description || "",
+      location_name:
+        report.location_name || "Barangay Tankulan, Manolo Fortich",
+    });
+
+    setSaveMessage("");
+    setSaveError("");
+    setEditing(false);
+  };
+
+  const handleSaveChanges = async () => {
+    if (!report || !id || normalizeStatus(report.status) !== "Pending") {
+      return;
+    }
+
+    const wasteType = editData.waste_type.trim();
+    const description = editData.description.trim();
+    const locationName = editData.location_name.trim();
+
+    if (!wasteType || !description || !locationName) {
+      setSaveError("Please complete all editable fields.");
+      setSaveMessage("");
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setSaveMessage("");
+      setSaveError("");
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        setSaveError("Please log in again to edit your report.");
         return;
       }
 
+      const { data, error } = await supabase
+        .from("reports")
+        .update({
+          title: wasteType,
+          waste_type: wasteType,
+          description,
+          location_name: locationName,
+        })
+        .eq("id", id)
+        .eq("user_id", user.id)
+        .eq("status", "Pending")
+        .select(
+          "id, title, waste_type, description, image_urls, latitude, longitude, location_name, severity, status, rejection_reason, remarks, created_at"
+        )
+        .single();
+
+      if (error) {
+        throw error;
+      }
+
+      if (!data) {
+        throw new Error("The report could not be updated.");
+      }
+
+      const updatedReport = data as ReportDetail;
+
+      setReport(updatedReport);
+
       setEditData({
-        waste_type:
-          report.waste_type ||
-          report.title ||
-          "",
-
-        description:
-          report.description ||
-          "",
-
+        waste_type: updatedReport.waste_type || updatedReport.title || "",
+        description: updatedReport.description || "",
         location_name:
-          report.location_name ||
+          updatedReport.location_name ||
           "Barangay Tankulan, Manolo Fortich",
       });
 
-      setSaveMessage(
-        ""
-      );
+      setEditing(false);
+      setSaveMessage("Report updated successfully.");
+    } catch (error) {
+      console.error("Failed to update report:", error);
 
       setSaveError(
-        ""
+        error instanceof Error
+          ? error.message
+          : "Failed to update report."
       );
+    } finally {
+      setSaving(false);
+    }
+  };
 
-      setEditing(
-        true
+  const getTimelineLabel = (event: StatusHistory) => {
+    const note = event.note || "";
+
+    if (/^assigned to /i.test(note)) {
+      return "Assigned";
+    }
+
+    return normalizeStatus(event.status);
+  };
+
+  const getTimelineNote = (event: StatusHistory) => {
+    const note = event.note || "";
+
+    if (/^assigned to /i.test(note)) {
+      const assignmentPart = note.split(" - ")[0];
+
+      return (
+        assignmentPart ||
+        "A response team has been assigned to your report."
       );
-    };
+    }
 
-  const handleCancelEditing =
-    () => {
-      if (!report) {
-        return;
-      }
-
-      setEditData({
-        waste_type:
-          report.waste_type ||
-          report.title ||
-          "",
-
-        description:
-          report.description ||
-          "",
-
-        location_name:
-          report.location_name ||
-          "Barangay Tankulan, Manolo Fortich",
-      });
-
-      setSaveMessage(
-        ""
+    if (normalizeStatus(event.status) === "Ongoing") {
+      return (
+        note ||
+        "Barangay personnel are currently handling your report."
       );
+    }
 
-      setSaveError(
-        ""
+    if (event.status === "Resolved") {
+      return (
+        note ||
+        "The reported waste concern has been resolved."
       );
+    }
 
-      setEditing(
-        false
+    if (event.status === "Rejected") {
+      return (
+        note ||
+        report?.rejection_reason ||
+        "The report was rejected by the barangay."
       );
-    };
+    }
 
-  const handleSaveChanges =
-    async () => {
-      if (
-        !report ||
-        !id ||
-        normalizeStatus(
-          report.status
-        ) !== "Pending"
-      ) {
-        return;
-      }
-
-      const wasteType =
-        editData.waste_type.trim();
-
-      const description =
-        editData.description.trim();
-
-      const locationName =
-        editData.location_name.trim();
-
-      if (
-        !wasteType ||
-        !description ||
-        !locationName
-      ) {
-        setSaveError(
-          "Please complete all editable fields."
-        );
-
-        setSaveMessage(
-          ""
-        );
-
-        return;
-      }
-
-      try {
-        setSaving(
-          true
-        );
-
-        setSaveMessage(
-          ""
-        );
-
-        setSaveError(
-          ""
-        );
-
-        const {
-          data: {
-            user,
-          },
-        } =
-          await supabase.auth.getUser();
-
-        if (!user) {
-          setSaveError(
-            "Please log in again to edit your report."
-          );
-
-          return;
-        }
-
-        const {
-          data,
-          error,
-        } =
-          await supabase
-            .from(
-              "reports"
-            )
-            .update({
-              title:
-                wasteType,
-
-              waste_type:
-                wasteType,
-
-              description,
-
-              location_name:
-                locationName,
-            })
-            .eq(
-              "id",
-              id
-            )
-            .eq(
-              "user_id",
-              user.id
-            )
-            .eq(
-              "status",
-              "Pending"
-            )
-            .select(
-              "id, title, waste_type, description, image_urls, latitude, longitude, location_name, severity, status, rejection_reason, remarks, created_at"
-            )
-            .single();
-
-        if (error) {
-          throw error;
-        }
-
-        if (!data) {
-          throw new Error(
-            "The report could not be updated."
-          );
-        }
-
-        const updatedReport =
-          data as ReportDetail;
-
-        setReport(
-          updatedReport
-        );
-
-        setEditData({
-          waste_type:
-            updatedReport.waste_type ||
-            updatedReport.title ||
-            "",
-
-          description:
-            updatedReport.description ||
-            "",
-
-          location_name:
-            updatedReport.location_name ||
-            "Barangay Tankulan, Manolo Fortich",
-        });
-
-        setEditing(
-          false
-        );
-
-        setSaveMessage(
-          "Report updated successfully."
-        );
-      } catch (error) {
-        console.error(
-          "Failed to update report:",
-          error
-        );
-
-        setSaveError(
-          error instanceof
-            Error
-            ? error.message
-            : "Failed to update report."
-        );
-      } finally {
-        setSaving(
-          false
-        );
-      }
-    };
-
-  const getTimelineLabel =
-    (
-      event: StatusHistory
-    ) => {
-      const note =
-        event.note || "";
-
-      if (
-        /^assigned to /i.test(
-          note
-        )
-      ) {
-        return "Assigned";
-      }
-
-      return normalizeStatus(
-        event.status
-      );
-    };
-
-  const getTimelineNote =
-    (
-      event: StatusHistory
-    ) => {
-      const note =
-        event.note || "";
-
-      if (
-        /^assigned to /i.test(
-          note
-        )
-      ) {
-        const assignmentPart =
-          note.split(
-            " - "
-          )[0];
-
-        return (
-          assignmentPart ||
-          "A response team has been assigned to your report."
-        );
-      }
-
-      if (
-        normalizeStatus(
-          event.status
-        ) === "Ongoing"
-      ) {
-        return (
-          note ||
-          "Barangay personnel are currently handling your report."
-        );
-      }
-
-      if (
-        event.status ===
-        "Resolved"
-      ) {
-        return (
-          note ||
-          "The reported waste concern has been resolved."
-        );
-      }
-
-      if (
-        event.status ===
-        "Rejected"
-      ) {
-        return (
-          note ||
-          report?.rejection_reason ||
-          "The report was rejected by the barangay."
-        );
-      }
-
-      return note;
-    };
+    return note;
+  };
 
   if (loading) {
     return (
       <div className="flex min-h-72 items-center justify-center">
         <div className="text-center">
           <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-emerald-100 border-t-emerald-700" />
-
           <p className="mt-3 text-xs font-bold text-slate-500">
             Loading report details...
           </p>
@@ -779,16 +546,11 @@ export default function ReportDetails() {
     );
   }
 
-  if (
-    errorMsg ||
-    !report
-  ) {
+  if (errorMsg || !report) {
     return (
       <div className="mx-auto max-w-xl rounded-3xl border border-rose-200 bg-white p-8 text-center shadow-sm">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
-          <FiXCircle
-            size={24}
-          />
+          <FiXCircle size={24} />
         </div>
 
         <h2 className="mt-4 text-lg font-black text-slate-900">
@@ -796,17 +558,12 @@ export default function ReportDetails() {
         </h2>
 
         <p className="mt-2 text-sm text-slate-500">
-          {errorMsg ||
-            "Report not found."}
+          {errorMsg || "Report not found."}
         </p>
 
         <button
           type="button"
-          onClick={() =>
-            navigate(
-              "/my-reports"
-            )
-          }
+          onClick={() => navigate("/my-reports")}
           className="mt-5 rounded-xl bg-emerald-800 px-5 py-2.5 text-xs font-black text-white hover:bg-emerald-900"
         >
           Back to My Reports
@@ -816,52 +573,40 @@ export default function ReportDetails() {
   }
 
   const hasCoordinates =
-    typeof report.latitude ===
-      "number" &&
-    typeof report.longitude ===
-      "number";
+    typeof report.latitude === "number" &&
+    typeof report.longitude === "number";
 
-  const timelineEvents: StatusHistory[] =
-    [
-      {
-        id: `submitted-${report.id}`,
-        report_id:
-          report.id,
-        status:
-          "Submitted",
-        note:
-          "Your report was submitted successfully.",
-        changed_by:
-          null,
-        changed_at:
-          report.created_at,
-      },
-      ...history,
-    ];
+  const timelineEvents: StatusHistory[] = [
+    {
+      id: `submitted-${report.id}`,
+      report_id: report.id,
+      status: "Submitted",
+      note: "Your report was submitted successfully.",
+      changed_by: null,
+      changed_at: report.created_at,
+    },
+    ...history,
+  ];
 
-  const currentStatus =
-    normalizeStatus(
-      report.status
-    );
+  const currentStatus = normalizeStatus(report.status);
+  const currentSeverity = report.severity || "Not assessed";
 
-  const currentSeverity =
-    report.severity ||
-    "Not assessed";
+  const beforePhoto = report.image_urls?.[0] || null;
+
+  const afterPhoto =
+    currentStatus === "Resolved" &&
+    completionProof?.verification_status === "Verified"
+      ? completionProof.proof_image_url
+      : null;
 
   return (
     <div className="mx-auto max-w-5xl space-y-5 pb-10">
       <button
         type="button"
-        onClick={() =>
-          navigate(
-            "/my-reports"
-          )
-        }
+        onClick={() => navigate("/my-reports")}
         className="inline-flex items-center gap-2 text-sm font-black text-emerald-800 transition hover:text-emerald-900"
       >
-        <FiArrowLeft
-          size={18}
-        />
+        <FiArrowLeft size={18} />
         Back to My Reports
       </button>
 
@@ -881,37 +626,22 @@ export default function ReportDetails() {
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-4">
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
-              <FiTrash2
-                size={25}
-              />
+              <FiTrash2 size={25} />
             </div>
 
             <div>
               <h1 className="text-2xl font-black text-slate-900">
-                {report.waste_type ||
-                  report.title ||
-                  "Waste Report"}
+                {report.waste_type || report.title || "Waste Report"}
               </h1>
 
               <p className="mt-1 font-mono text-xs font-bold text-slate-500">
                 Report #
-                {report.id
-                  .slice(
-                    0,
-                    8
-                  )
-                  .toUpperCase()}
+                {report.id.slice(0, 8).toUpperCase()}
               </p>
 
               <div className="mt-2 flex items-center gap-2 text-xs font-semibold text-slate-500">
-                <FiClock
-                  size={13}
-                />
-
-                Submitted{" "}
-                {formatDateTime(
-                  report.created_at
-                )}
+                <FiClock size={13} />
+                Submitted {formatDateTime(report.created_at)}
               </div>
             </div>
           </div>
@@ -927,9 +657,7 @@ export default function ReportDetails() {
               </p>
 
               <p className="mt-1 text-sm font-black">
-                {
-                  currentStatus
-                }
+                {currentStatus}
               </p>
             </div>
 
@@ -939,9 +667,7 @@ export default function ReportDetails() {
               )}`}
             >
               <div className="flex items-center gap-2">
-                <FiAlertTriangle
-                  size={15}
-                />
+                <FiAlertTriangle size={15} />
 
                 <div>
                   <p className="text-[9px] font-black uppercase tracking-wider opacity-70">
@@ -949,9 +675,7 @@ export default function ReportDetails() {
                   </p>
 
                   <p className="mt-1 text-sm font-black">
-                    {
-                      currentSeverity
-                    }
+                    {currentSeverity}
                   </p>
                 </div>
               </div>
@@ -963,46 +687,134 @@ export default function ReportDetails() {
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center gap-3 border-b border-slate-100 px-6 py-4">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
-            <FiCamera
-              size={17}
-            />
+            <FiCamera size={17} />
           </div>
 
-          <h2 className="font-black text-slate-900">
-            Photo Evidence
-          </h2>
+          <div>
+            <h2 className="font-black text-slate-900">
+              Photo Evidence
+            </h2>
+
+            <p className="mt-1 text-xs font-medium text-slate-500">
+              Original report photo and verified cleanup evidence
+            </p>
+          </div>
         </div>
 
-        <div className="p-5">
-          {report.image_urls &&
-          report.image_urls.length >
-            0 ? (
-            <div className="overflow-hidden rounded-2xl bg-slate-100">
-              <img
-                src={
-                  report
-                    .image_urls[0]
-                }
-                alt={
-                  report.title
-                }
-                className="max-h-[480px] w-full object-cover"
-              />
+        <div className="grid gap-5 p-5 lg:grid-cols-2">
+          <div>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-700">
+                BEFORE CLEANUP
+              </h3>
+
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-black text-slate-600">
+                Your Original Photo
+              </span>
             </div>
-          ) : (
-            <div className="flex h-60 items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-sm font-semibold text-slate-400">
-              No photo available
+
+            {beforePhoto ? (
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
+                <img
+                  src={beforePhoto}
+                  alt="Original waste concern before cleanup"
+                  className="max-h-[480px] w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="flex h-60 items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-sm font-semibold text-slate-400">
+                No original photo available
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-black text-emerald-700">
+                AFTER CLEANUP
+              </h3>
+
             </div>
-          )}
+
+            {afterPhoto ? ( 
+              <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-slate-100">
+                <img
+                  src={afterPhoto}
+                  alt="Verified staff photo after cleanup"
+                  className="max-h-[480px] w-full object-contain"
+                />
+              </div>
+            ) : currentStatus !== "Resolved" ? (
+              <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-200 text-slate-500">
+                  <FiClock size={22} />
+                </div>
+
+                <p className="mt-4 text-sm font-black text-slate-600">
+                  Cleanup proof not available yet
+                </p>
+
+                <p className="mt-2 max-w-xs text-xs font-medium leading-5 text-slate-400">
+                  The after-cleanup photo will appear here once the barangay verifies the staff's completion.
+                </p>
+              </div>
+            ) : proofLoading ? (
+              <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-slate-200 bg-slate-50">
+                <div className="h-8 w-8 animate-spin rounded-full border-4 border-emerald-100 border-t-emerald-700" />
+
+                <p className="mt-3 text-xs font-bold text-slate-500">
+                  Loading verified cleanup photo...
+                </p>
+              </div>
+            ) : (
+              <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-amber-200 bg-amber-50 p-6 text-center">
+                <FiInfo size={25} className="text-amber-600" />
+
+                <p className="mt-3 text-sm font-black text-amber-800">
+                  Cleanup photo unavailable
+                </p>
+
+                <p className="mt-2 max-w-xs text-xs font-medium leading-5 text-amber-700">
+                  This report is marked as resolved, but its verified completion photo could not be loaded.
+                </p>
+              </div>
+            )}
+          </div>
         </div>
+
+        {afterPhoto && (
+          <div className="mx-5 mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+            <div className="flex items-start gap-3">
+              <FiCheckCircle
+                size={20}
+                className="mt-0.5 shrink-0 text-emerald-700"
+              />
+
+              <div>
+                <p className="text-xs font-black text-emerald-800">
+                  Cleanup Verified
+                </p>
+
+                <p className="mt-1 text-xs font-medium leading-5 text-emerald-700">
+                  The barangay administrator has reviewed and approved the staff's completion photo.
+                </p>
+
+                {completionProof?.submitted_at && (
+                  <p className="mt-2 text-[10px] font-semibold text-emerald-700">
+                    Completion submitted:{" "}
+                    {formatDateTime(completionProof.submitted_at)}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
-            <FiFileText
-              size={17}
-            />
+            <FiFileText size={17} />
           </div>
 
           <h2 className="font-black text-slate-900">
@@ -1019,28 +831,18 @@ export default function ReportDetails() {
             {editing ? (
               <input
                 type="text"
-                value={
-                  editData.waste_type
-                }
+                value={editData.waste_type}
                 onChange={(event) =>
-                  setEditData(
-                    (
-                      current
-                    ) => ({
-                      ...current,
-                      waste_type:
-                        event
-                          .target
-                          .value,
-                    })
-                  )
+                  setEditData((current) => ({
+                    ...current,
+                    waste_type: event.target.value,
+                  }))
                 }
                 className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 text-sm font-bold text-slate-900 outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100"
               />
             ) : (
               <p className="mt-2 text-base font-black text-slate-900">
-                {report.waste_type ||
-                  report.title}
+                {report.waste_type || report.title}
               </p>
             )}
 
@@ -1052,28 +854,18 @@ export default function ReportDetails() {
               {editing ? (
                 <textarea
                   rows={6}
-                  value={
-                    editData.description
-                  }
+                  value={editData.description}
                   onChange={(event) =>
-                    setEditData(
-                      (
-                        current
-                      ) => ({
-                        ...current,
-                        description:
-                          event
-                            .target
-                            .value,
-                      })
-                    )
+                    setEditData((current) => ({
+                      ...current,
+                      description: event.target.value,
+                    }))
                   }
                   className="mt-2 w-full resize-none rounded-xl border border-slate-300 px-4 py-3 text-sm text-slate-700 outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100"
                 />
               ) : (
                 <p className="mt-2 text-sm font-medium leading-7 text-slate-700">
-                  {report.description ||
-                    "No description provided."}
+                  {report.description || "No description provided."}
                 </p>
               )}
             </div>
@@ -1094,21 +886,12 @@ export default function ReportDetails() {
                 {editing ? (
                   <input
                     type="text"
-                    value={
-                      editData.location_name
-                    }
+                    value={editData.location_name}
                     onChange={(event) =>
-                      setEditData(
-                        (
-                          current
-                        ) => ({
-                          ...current,
-                          location_name:
-                            event
-                              .target
-                              .value,
-                        })
-                      )
+                      setEditData((current) => ({
+                        ...current,
+                        location_name: event.target.value,
+                      }))
                     }
                     className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 outline-none focus:border-emerald-700"
                   />
@@ -1130,20 +913,12 @@ export default function ReportDetails() {
                   ]}
                   zoom={16}
                   style={{
-                    height:
-                      "100%",
-                    width:
-                      "100%",
+                    height: "100%",
+                    width: "100%",
                   }}
-                  zoomControl={
-                    false
-                  }
-                  dragging={
-                    false
-                  }
-                  scrollWheelZoom={
-                    false
-                  }
+                  zoomControl={false}
+                  dragging={false}
+                  scrollWheelZoom={false}
                 >
                   <TileLayer
                     attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -1155,9 +930,7 @@ export default function ReportDetails() {
                       report.latitude as number,
                       report.longitude as number,
                     ]}
-                    icon={
-                      pinIcon
-                    }
+                    icon={pinIcon}
                   />
                 </MapContainer>
               </div>
@@ -1171,16 +944,12 @@ export default function ReportDetails() {
       </section>
 
       <section
-        ref={
-          timelineRef
-        }
+        ref={timelineRef}
         className="scroll-mt-24 overflow-hidden rounded-3xl border border-violet-200 bg-white shadow-sm"
       >
         <div className="flex items-center gap-3 border-b border-violet-100 bg-violet-50 px-6 py-5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-700 text-white">
-            <FiClock
-              size={19}
-            />
+            <FiClock size={19} />
           </div>
 
           <div>
@@ -1201,91 +970,59 @@ export default function ReportDetails() {
             </p>
           ) : (
             <div className="space-y-7">
-              {timelineEvents.map(
-                (
-                  event,
-                  index
-                ) => {
-                  const label =
-                    getTimelineLabel(
-                      event
-                    );
+              {timelineEvents.map((event, index) => {
+                const label = getTimelineLabel(event);
+                const note = getTimelineNote(event);
+                const isResolved = label === "Resolved";
+                const isRejected = label === "Rejected";
 
-                  const note =
-                    getTimelineNote(
-                      event
-                    );
+                return (
+                  <div
+                    key={event.id}
+                    className="relative pl-10"
+                  >
+                    {index < timelineEvents.length - 1 && (
+                      <span className="absolute bottom-[-28px] left-[9px] top-7 w-0.5 bg-violet-200" />
+                    )}
 
-                  const isResolved =
-                    label ===
-                    "Resolved";
-
-                  const isRejected =
-                    label ===
-                    "Rejected";
-
-                  return (
                     <div
-                      key={
-                        event.id
-                      }
-                      className="relative pl-10"
-                    >
-                      {index <
-                        timelineEvents.length -
-                          1 && (
-                        <span className="absolute bottom-[-28px] left-[9px] top-7 w-0.5 bg-violet-200" />
-                      )}
-
-                      <div
-                        className={`absolute left-0 top-1 flex h-5 w-5 items-center justify-center rounded-full ring-4 ${
-                          isResolved
-                            ? "bg-emerald-600 ring-emerald-50"
-                            : isRejected
+                      className={`absolute left-0 top-1 flex h-5 w-5 items-center justify-center rounded-full ring-4 ${
+                        isResolved
+                          ? "bg-emerald-600 ring-emerald-50"
+                          : isRejected
                             ? "bg-rose-600 ring-rose-50"
                             : "bg-violet-600 ring-violet-50"
-                        }`}
-                      >
-                        {(label ===
-                          "Submitted" ||
-                          label ===
-                            "Assigned" ||
-                          isResolved) && (
-                          <FiCheck
-                            size={11}
-                            className="text-white"
-                          />
-                        )}
-                      </div>
-
-                      <p className="text-sm font-black text-slate-900">
-                        {
-                          label
-                        }
-                      </p>
-
-                      <p className="mt-1 text-[11px] font-semibold text-slate-400">
-                        {formatDateTime(
-                          event.changed_at
-                        )}
-                      </p>
-
-                      {note && (
-                        <p className="mt-2 text-sm font-medium leading-6 text-slate-600">
-                          {
-                            note
-                          }
-                        </p>
+                      }`}
+                    >
+                      {(label === "Submitted" ||
+                        label === "Assigned" ||
+                        isResolved) && (
+                        <FiCheck
+                          size={11}
+                          className="text-white"
+                        />
                       )}
                     </div>
-                  );
-                }
-              )}
 
-              {currentStatus !==
-                "Resolved" &&
-                currentStatus !==
-                  "Rejected" && (
+                    <p className="text-sm font-black text-slate-900">
+                      {label}
+                    </p>
+
+                    <p className="mt-1 text-[11px] font-semibold text-slate-400">
+                      {formatDateTime(event.changed_at)}
+                    </p>
+
+                    {note && (
+                      <p className="mt-2 text-sm font-medium leading-6 text-slate-600">
+                        {note}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+
+              {currentStatus !== "Resolved" &&
+                currentStatus !== "Rejected" && (
                   <div className="relative pl-10">
                     <span className="absolute left-[9px] top-0 h-5 w-0.5 bg-violet-200" />
 
@@ -1308,9 +1045,7 @@ export default function ReportDetails() {
       <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center gap-3 border-b border-slate-100 px-6 py-4">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-            <FiInfo
-              size={17}
-            />
+            <FiInfo size={17} />
           </div>
 
           <h2 className="font-black text-slate-900">
@@ -1319,8 +1054,7 @@ export default function ReportDetails() {
         </div>
 
         <div className="p-5">
-          {currentStatus ===
-            "Rejected" ? (
+          {currentStatus === "Rejected" ? (
             <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4">
               <div className="flex items-start gap-3">
                 <FiXCircle
@@ -1347,9 +1081,7 @@ export default function ReportDetails() {
               </p>
 
               <p className="mt-2 whitespace-pre-wrap text-sm font-medium leading-6 text-blue-900">
-                {
-                  report.remarks
-                }
+                {report.remarks}
               </p>
             </div>
           ) : (
@@ -1375,38 +1107,24 @@ export default function ReportDetails() {
         </div>
       </section>
 
-      {currentStatus ===
-        "Pending" && (
+      {currentStatus === "Pending" && (
         <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
           {editing ? (
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={
-                  handleSaveChanges
-                }
-                disabled={
-                  saving
-                }
+                onClick={handleSaveChanges}
+                disabled={saving}
                 className="flex items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3.5 text-xs font-black text-white transition hover:bg-emerald-800 disabled:opacity-50"
               >
-                <FiCheckCircle
-                  size={16}
-                />
-
-                {saving
-                  ? "Saving..."
-                  : "Save Changes"}
+                <FiCheckCircle size={16} />
+                {saving ? "Saving..." : "Save Changes"}
               </button>
 
               <button
                 type="button"
-                onClick={
-                  handleCancelEditing
-                }
-                disabled={
-                  saving
-                }
+                onClick={handleCancelEditing}
+                disabled={saving}
                 className="rounded-xl border border-slate-300 bg-white px-4 py-3.5 text-xs font-black text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
               >
                 Cancel
@@ -1415,14 +1133,10 @@ export default function ReportDetails() {
           ) : (
             <button
               type="button"
-              onClick={
-                handleStartEditing
-              }
+              onClick={handleStartEditing}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3.5 text-sm font-black text-white transition hover:bg-emerald-800"
             >
-              <FiEdit3
-                size={17}
-              />
+              <FiEdit3 size={17} />
               Edit Report
             </button>
           )}
@@ -1433,20 +1147,23 @@ export default function ReportDetails() {
         </section>
       )}
 
-      {currentStatus ===
-        "Ongoing" && (
+      {currentStatus === "Ongoing" && (
         <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-center text-xs font-semibold text-blue-800">
           Barangay personnel are already handling this report. Editing is no longer available.
         </div>
       )}
 
-      {currentStatus ===
-        "Resolved" && (
+      {currentStatus === "Resolved" && (
         <div className="space-y-3">
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-center text-xs font-semibold text-emerald-800">
             This waste report has been resolved.
           </div>
-          <button type="button" onClick={handleDelete} className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-black text-rose-700 transition hover:bg-rose-100">
+
+          <button
+            type="button"
+            onClick={handleDelete}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-black text-rose-700 transition hover:bg-rose-100"
+          >
             <FiTrash2 size={16} />
             Delete Report
           </button>
@@ -1454,10 +1171,7 @@ export default function ReportDetails() {
       )}
 
       <div className="text-center text-[10px] font-semibold text-slate-400">
-        Submitted{" "}
-        {formatDate(
-          report.created_at
-        )}
+        Submitted {formatDate(report.created_at)}
       </div>
     </div>
   );
