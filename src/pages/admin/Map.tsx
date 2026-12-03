@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -54,7 +55,6 @@ const DEFAULT_CENTER: [number, number] = [
   124.867,
 ];
 
-
 const MONTHS = [
   "January",
   "February",
@@ -71,7 +71,6 @@ const MONTHS = [
 ];
 
 type SeverityLevel = "Low" | "Moderate" | "High";
-
 type TileType = "street" | "satellite";
 
 interface ReportRecord {
@@ -107,7 +106,11 @@ function isPointInRing(
 ) {
   let inside = false;
 
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+  for (
+    let i = 0, j = ring.length - 1;
+    i < ring.length;
+    j = i++
+  ) {
     const current = ring[i];
     const previous = ring[j];
 
@@ -137,7 +140,11 @@ function isInsideTankulan(
   latitude: number,
   longitude: number
 ) {
-  return isPointInRing(latitude, longitude, TANKULAN_RING);
+  return isPointInRing(
+    latitude,
+    longitude,
+    TANKULAN_RING
+  );
 }
 
 function normalizeSeverity(
@@ -198,7 +205,6 @@ function getStatusBadge(status: string) {
       return "bg-amber-50 text-amber-700 border-amber-200";
   }
 }
-
 
 function OutsideTankulanMask() {
   const map = useMap();
@@ -275,7 +281,9 @@ export default function AdminMap() {
   const [photoIndexes, setPhotoIndexes] =
     useState<Record<string, number>>({});
 
-  const markerRefs = useRef<Record<string, LeafletCircleMarker | null>>({});
+  const markerRefs = useRef<
+    Record<string, LeafletCircleMarker | null>
+  >({});
 
   const [statusFilter, setStatusFilter] = useState("All");
   const [severityFilter, setSeverityFilter] = useState("All");
@@ -305,7 +313,10 @@ export default function AdminMap() {
           throw reportResponse.error;
         }
 
-        setReports((reportResponse.data || []) as ReportRecord[]);
+        setReports(
+          (reportResponse.data || []) as ReportRecord[]
+        );
+
         setAreas(areaResponse);
       } catch (error) {
         console.error("Failed to load map data:", error);
@@ -333,74 +344,72 @@ export default function AdminMap() {
         (report) =>
           typeof report.latitude === "number" &&
           typeof report.longitude === "number" &&
-          isInsideTankulan(report.latitude, report.longitude)
-      ),
-    [reports]
-  );
-
-  const nearbyReports = useMemo(
-    () =>
-      reports.filter(
-        (report) =>
-          typeof report.latitude === "number" &&
-          typeof report.longitude === "number"
+          isInsideTankulan(
+            report.latitude,
+            report.longitude
+          )
       ),
     [reports]
   );
 
   const filteredReports = useMemo(
     () =>
-      nearbyReports.filter((report) => {
+      tankulanReports.filter((report) => {
         const matchesStatus =
           statusFilter === "All" ||
           (statusFilter === "Ongoing"
             ? isOngoing(report.status)
-            : report.status.toLowerCase() === statusFilter.toLowerCase());
+            : report.status.toLowerCase() ===
+              statusFilter.toLowerCase());
 
         const matchesSeverity =
           severityFilter === "All" ||
-          normalizeSeverity(report.severity) === severityFilter;
+          normalizeSeverity(report.severity) ===
+            severityFilter;
 
         return matchesStatus && matchesSeverity;
       }),
-    [nearbyReports, statusFilter, severityFilter]
+    [tankulanReports, statusFilter, severityFilter]
   );
+
+  const insideMappedCount = filteredReports.length;
 
   const severityCounts = useMemo(
     () => ({
       High: tankulanReports.filter(
-        (report) => normalizeSeverity(report.severity) === "High"
+        (report) =>
+          normalizeSeverity(report.severity) === "High"
       ).length,
+
       Moderate: tankulanReports.filter(
-        (report) => normalizeSeverity(report.severity) === "Moderate"
+        (report) =>
+          normalizeSeverity(report.severity) === "Moderate"
       ).length,
+
       Low: tankulanReports.filter(
-        (report) => normalizeSeverity(report.severity) === "Low"
+        (report) =>
+          normalizeSeverity(report.severity) === "Low"
       ).length,
     }),
     [tankulanReports]
   );
 
-  const insideMappedCount = filteredReports.filter(
-    (report) =>
-      typeof report.latitude === "number" &&
-      typeof report.longitude === "number" &&
-      isInsideTankulan(report.latitude, report.longitude)
-  ).length;
-
-  const outsideMappedCount = filteredReports.length - insideMappedCount;
-
   const summary = useMemo(
     () => ({
       total: tankulanReports.length,
+
       pending: tankulanReports.filter(
-        (report) => report.status.toLowerCase() === "pending"
+        (report) =>
+          report.status.toLowerCase() === "pending"
       ).length,
+
       ongoing: tankulanReports.filter((report) =>
         isOngoing(report.status)
       ).length,
+
       resolved: tankulanReports.filter(
-        (report) => report.status.toLowerCase() === "resolved"
+        (report) =>
+          report.status.toLowerCase() === "resolved"
       ).length,
     }),
     [tankulanReports]
@@ -411,9 +420,13 @@ export default function AdminMap() {
       tankulanReports.filter((report) => {
         const reportDate = new Date(report.created_at);
 
-        if (!Number.isFinite(reportDate.getTime())) return false;
+        if (!Number.isFinite(reportDate.getTime())) {
+          return false;
+        }
 
-        if (reportDate.getFullYear() !== selectedYear) return false;
+        if (reportDate.getFullYear() !== selectedYear) {
+          return false;
+        }
 
         if (
           selectedMonth !== "All" &&
@@ -433,8 +446,10 @@ export default function AdminMap() {
         .map((area) => {
           const matchingReports = periodReports.filter(
             (report) =>
-              getMatchingArea(report.location_name, areas)?.id ===
-              area.id
+              getMatchingArea(
+                report.location_name,
+                areas
+              )?.id === area.id
           );
 
           return {
@@ -442,7 +457,9 @@ export default function AdminMap() {
             reportCount: matchingReports.length,
           };
         })
-        .sort((a, b) => b.reportCount - a.reportCount),
+        .sort(
+          (a, b) => b.reportCount - a.reportCount
+        ),
     [areas, periodReports]
   );
 
@@ -459,8 +476,10 @@ export default function AdminMap() {
   const handleSelectArea = (area: AreaWithCount) => {
     const matchingReport = periodReports.find(
       (report) =>
-        getMatchingArea(report.location_name, areas)?.id ===
-        area.id
+        getMatchingArea(
+          report.location_name,
+          areas
+        )?.id === area.id
     );
 
     if (matchingReport) {
@@ -478,7 +497,10 @@ export default function AdminMap() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    navigate("/login", { replace: true });
+
+    navigate("/login", {
+      replace: true,
+    });
   };
 
   return (
@@ -570,7 +592,7 @@ export default function AdminMap() {
               </h1>
 
               <p className="text-sm text-slate-500 mt-1">
-                Waste concern locations within and near Barangay Tankulan
+                Waste concern locations within Barangay Tankulan
               </p>
             </div>
 
@@ -741,15 +763,11 @@ export default function AdminMap() {
               <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-500">
                 <span className="flex items-center gap-1.5">
                   <LocateFixed size={15} className="text-blue-600" />
-                  {filteredReports.length} nearby reports
+                  {filteredReports.length} Tankulan reports
                 </span>
 
                 <span className="text-emerald-700">
                   {insideMappedCount} inside
-                </span>
-
-                <span className="text-violet-700">
-                  {outsideMappedCount} outside
                 </span>
               </div>
             </div>
@@ -810,11 +828,14 @@ export default function AdminMap() {
                 zoom={14}
                 minZoom={13}
                 maxZoom={19}
-maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
-          maxBoundsViscosity={0.5}
-          scrollWheelZoom
-          zoomControl={false}
-          preferCanvas
+                maxBounds={[
+                  [8.2, 124.7],
+                  [8.5, 125.0],
+                ]}
+                maxBoundsViscosity={0.5}
+                scrollWheelZoom
+                zoomControl={false}
+                preferCanvas
                 style={{
                   height: "100%",
                   width: "100%",
@@ -847,21 +868,17 @@ maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
                     return null;
                   }
 
-                  const isSelected = selectedReport?.id === report.id;
+                  const isSelected =
+                    selectedReport?.id === report.id;
 
                   const latitude = report.latitude;
                   const longitude = report.longitude;
 
-                  const insideBoundary = isInsideTankulan(
-                    latitude,
-                    longitude
-                  );
+                  const severityLevel =
+                    normalizeSeverity(report.severity);
 
-                  const severityLevel = normalizeSeverity(report.severity);
-
-                  const markerColor = insideBoundary
-                    ? getSeverityColor(severityLevel)
-                    : "#7c3aed";
+                  const markerColor =
+                    getSeverityColor(severityLevel);
 
                   const severityTextColor =
                     getSeverityTextColor(severityLevel);
@@ -956,18 +973,6 @@ maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
                             >
                               {report.status}
                             </span>
-                          </div>
-
-                          <div
-                            className={`mt-3 rounded-lg border px-3 py-2 text-[10px] font-extrabold ${
-                              insideBoundary
-                                ? "border-blue-200 bg-blue-50 text-blue-800"
-                                : "border-violet-200 bg-violet-50 text-violet-800"
-                            }`}
-                          >
-                            {insideBoundary
-                              ? "Located INSIDE Barangay Tankulan"
-                              : "Located OUTSIDE Barangay Tankulan"}
                           </div>
 
                           {photos.length > 0 ? (
@@ -1112,14 +1117,6 @@ maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
                 </p>
 
                 <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="h-3 w-3 rounded-full border-2 border-white shadow-sm bg-violet-600" />
-
-                    <span className="text-[11px] font-bold text-violet-700">
-                      Outside Tankulan Report
-                    </span>
-                  </div>
-
                   <div className="flex items-center gap-2 border-t border-slate-100 pt-2">
                     <span className="h-3 w-5 rounded-sm border border-slate-300 bg-white" />
 
@@ -1175,7 +1172,7 @@ maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
               ))}
 
               <p className="text-[10px] text-slate-400">
-                Marker colors identify severity inside Tankulan; violet markers indicate outside reports.
+                Marker colors identify the severity level of reports inside Tankulan.
               </p>
             </div>
           </section>
@@ -1236,7 +1233,10 @@ maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
                     <option value="All">All Months</option>
 
                     {MONTHS.map((month, index) => (
-                      <option key={month} value={index.toString()}>
+                      <option
+                        key={month}
+                        value={index.toString()}
+                      >
                         {month}
                       </option>
                     ))}
@@ -1255,7 +1255,9 @@ maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
 
                 <p className="text-sm font-extrabold text-slate-900 mt-1">
                   {totalAreaConcerns.toLocaleString()}{" "}
-                  {totalAreaConcerns === 1 ? "Concern" : "Concerns"}
+                  {totalAreaConcerns === 1
+                    ? "Concern"
+                    : "Concerns"}
                 </p>
               </div>
 
