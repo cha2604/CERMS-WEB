@@ -1,14 +1,15 @@
-
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CircleMarker,
   MapContainer,
   Marker,
+  Polygon,
   TileLayer,
-  Circle,
   useMap,
+  useMapEvents,
 } from "react-leaflet";
 import L from "leaflet";
-import { FiNavigation, FiMapPin } from "react-icons/fi";
+import { FiNavigation } from "react-icons/fi";
 import "leaflet/dist/leaflet.css";
 
 const TANKULAN_CENTER: [number, number] = [
@@ -16,12 +17,74 @@ const TANKULAN_CENTER: [number, number] = [
   124.8647778,
 ];
 
-const TANKULAN_BOUNDS: L.LatLngBoundsExpression = [
-  [8.3100, 124.8200],
-  [8.4100, 124.9100],
+const TANKULAN_RING: [number, number][] = [
+  [124.88064795100003, 8.376501515000033],
+  [124.86265280700002, 8.38962218000006],
+  [124.85238373400011, 8.34732902700006],
+  [124.8780665600001, 8.344343266000067],
+  [124.88129733000007, 8.356884057000059],
+  [124.88064795100003, 8.376501515000033],
 ];
 
-const MAX_ACCEPTABLE_ACCURACY = 50;
+function isPointOnSegment(
+  longitude: number,
+  latitude: number,
+  start: [number, number],
+  end: [number, number]
+) {
+  const epsilon = 1e-9;
+  const cross =
+    (latitude - start[1]) * (end[0] - start[0]) -
+    (longitude - start[0]) * (end[1] - start[1]);
+
+  if (Math.abs(cross) > epsilon) return false;
+
+  const dot =
+    (longitude - start[0]) * (end[0] - start[0]) +
+    (latitude - start[1]) * (end[1] - start[1]);
+  if (dot < -epsilon) return false;
+
+  const lengthSquared =
+    (end[0] - start[0]) ** 2 +
+    (latitude - start[1]) ** 2;
+
+  return dot <= lengthSquared + epsilon;
+}
+
+export function isWithinTankulan(
+  latitude: number,
+  longitude: number
+) {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return false;
+  }
+
+  let inside = false;
+
+  for (let i = 0, j = TANKULAN_RING.length - 1; i < TANKULAN_RING.length; j = i++) {
+    const current = TANKULAN_RING[i];
+    const previous = TANKULAN_RING[j];
+
+    if (isPointOnSegment(longitude, latitude, previous, current)) {
+      return true;
+    }
+
+    const intersects =
+      current[1] > latitude !== previous[1] > latitude &&
+      longitude <
+        ((previous[0] - current[0]) * (latitude - current[1])) /
+          (previous[1] - current[1]) +
+          current[0];
+
+    if (intersects) inside = !inside;
+  }
+
+  return inside;
+}
+
+const TANKULAN_BOUNDARY: [number, number][] = TANKULAN_RING.map(
+  ([longitude, latitude]) => [latitude, longitude]
+);
 
 const TANKULAN_AREAS = [
   "CENTRO",
@@ -89,15 +152,21 @@ function findCommunityArea(text: string) {
   );
 }
 
-function isWithinTankulan(lat: number, lng: number) {
-  return (
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    lat >= 8.3100 &&
-    lat <= 8.4100 &&
-    lng >= 124.8200 &&
-    lng <= 124.9100
-  );
+function MapClickHandler({
+  onSelect,
+}: {
+  onSelect: (lat: number, lng: number) => void;
+}) {
+  useMapEvents({
+    click(event) {
+      onSelect(
+        event.latlng.lat,
+        event.latlng.lng
+      );
+    },
+  });
+
+  return null;
 }
 
 function RecenterOnChange({
@@ -125,363 +194,330 @@ export default function LocationPicker({
   onLocationSelect,
   onSelectLocation,
 }: LocationPickerProps) {
-  const initialSelectedLocation = useRef(
-    typeof selectedLat === "number" &&
-      typeof selectedLng === "number" &&
-      isWithinTankulan(selectedLat, selectedLng)
-      ? {
-          lat: selectedLat,
-          lng: selectedLng,
-        }
-      : null
-  );
+  const initialLat =
+    typeof selectedLat === "number"
+      ? selectedLat
+      : TANKULAN_CENTER[0];
 
-  const callbacksRef = useRef({
-    onLocationChange,
-    onLocationSelect,
-    onSelectLocation,
-  });
+  const initialLng =
+    typeof selectedLng === "number"
+      ? selectedLng
+      : TANKULAN_CENTER[1];
 
-  callbacksRef.current = {
-    onLocationChange,
-    onLocationSelect,
-    onSelectLocation,
+  const [lat, setLat] = useState(initialLat);
+  const [lng, setLng] = useState(initialLng);
+
+  const [currentLocation, setCurrentLocation] =
+    useState<{ lat: number; lng: number } | null>(null);
+
+  const [reportAddress, setReportAddress] =
+    useState("Barangay Tankulan, Manolo Fortich, Bukidnon");
+
+  const [hasCoordinates, setHasCoordinates] =
+    useState(
+      typeof selectedLat === "number" &&
+      typeof selectedLng === "number"
+    );
+
+  const [communityArea, setCommunityArea] =
+    useState("");
+
+  const [fetchingAddress, setFetchingAddress] =
+    useState(false);
+
+  const [locating, setLocating] =
+    useState(false);
+
+  const [locationError, setLocationError] =
+    useState("");
+
+  const [tileType, setTileType] =
+    useState<"street" | "satellite">("street");
+
+  const markerRef = useRef<L.Marker>(null);
+
+  const notifyParent = (
+    targetLat: number,
+    targetLng: number,
+    address: string,
+    area: string
+  ) => {
+    onLocationChange?.(
+      targetLat,
+      targetLng,
+      address,
+      area
+    );
+
+    onLocationSelect?.(
+      { lat: targetLat, lng: targetLng },
+      address
+    );
+
+    onSelectLocation?.(
+      { lat: targetLat, lng: targetLng },
+      address
+    );
   };
 
-  const [lat, setLat] = useState(
-    initialSelectedLocation.current?.lat ??
-      TANKULAN_CENTER[0]
-  );
+  const reverseGeocode = async (
+    targetLat: number,
+    targetLng: number
+  ) => {
+    setFetchingAddress(true);
 
-  const [lng, setLng] = useState(
-    initialSelectedLocation.current?.lng ??
-      TANKULAN_CENTER[1]
-  );
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${targetLat}&lon=${targetLng}&zoom=18&addressdetails=1`,
+        {
+          headers: {
+            Accept: "application/json",
+          },
+        }
+      );
 
-  const [locationReady, setLocationReady] = useState(
-    initialSelectedLocation.current !== null
-  );
+      if (!response.ok) {
+        throw new Error("Address lookup failed.");
+      }
 
-  const [reportAddress, setReportAddress] = useState(
-    initialSelectedLocation.current
-      ? "Identifying selected location..."
-      : "Waiting for GPS location..."
-  );
+      const data = await response.json();
+      const address = data?.address || {};
+      const addressParts = Object.values(address)
+        .filter(Boolean)
+        .join(", ");
+      const sourceText = `${data?.display_name || ""} ${addressParts}`;
 
-  const [communityArea, setCommunityArea] = useState(
-    initialSelectedLocation.current
-      ? "Barangay Tankulan"
-      : ""
-  );
+      const detectedArea =
+        findCommunityArea(sourceText);
 
-  const [fetchingAddress, setFetchingAddress] = useState(false);
-  const [locating, setLocating] = useState(false);
-  const [accuracy, setAccuracy] = useState<number | null>(null);
-  const [locationError, setLocationError] = useState("");
+      const displayAddress =
+        data?.display_name ||
+        "Barangay Tankulan, Manolo Fortich, Bukidnon";
 
-  const [tileType, setTileType] = useState<"street" | "satellite">("street");
+      setReportAddress(displayAddress);
+      setCommunityArea(detectedArea);
 
-  const locationRequestRef = useRef(0);
-  const geocodeRequestRef = useRef(0);
-
-  const notifyParent = useCallback(
-    (
-      targetLat: number,
-      targetLng: number,
-      address: string,
-      area: string
-    ) => {
-      callbacksRef.current.onLocationChange?.(
+      notifyParent(
         targetLat,
         targetLng,
-        address,
-        area
+        displayAddress,
+        detectedArea
       );
-
-      callbacksRef.current.onLocationSelect?.(
-        { lat: targetLat, lng: targetLng },
-        address
-      );
-
-      callbacksRef.current.onSelectLocation?.(
-        { lat: targetLat, lng: targetLng },
-        address
-      );
-    },
-    []
-  );
-
-  const reverseGeocode = useCallback(
-    async (targetLat: number, targetLng: number) => {
-      if (!isWithinTankulan(targetLat, targetLng)) {
-        return;
-      }
-
-      const requestId = ++geocodeRequestRef.current;
-
-      setFetchingAddress(true);
-
-      try {
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${targetLat}&lon=${targetLng}&zoom=18&addressdetails=1`,
-          {
-            headers: {
-              Accept: "application/json",
-            },
-          }
-        );
-
-        if (!response.ok) {
-          throw new Error("Address lookup failed.");
-        }
-
-        const data = await response.json();
-
-        if (requestId !== geocodeRequestRef.current) {
-          return;
-        }
-
-        const addressObj = data?.address || {};
-
-        const road =
-          addressObj.road ||
-          addressObj.street ||
-          addressObj.pedestrian ||
-          addressObj.building ||
-          "";
-
-        const suburb =
-          addressObj.suburb ||
-          addressObj.neighbourhood ||
-          addressObj.village ||
-          addressObj.hamlet ||
-          "";
-
-        const city =
-          addressObj.city ||
-          addressObj.town ||
-          addressObj.municipality ||
-          "Manolo Fortich";
-
-        const province =
-          addressObj.state ||
-          addressObj.province ||
-          "Bukidnon";
-
-        const postcode = addressObj.postcode || "8705";
-
-        const detectedArea = findCommunityArea(
-          `${data?.display_name || ""} ${road} ${suburb}`
-        );
-
-        const parts = [
-          road,
-          suburb || (detectedArea ? `Purok ${detectedArea}` : ""),
-          city,
-          province,
-          postcode,
-        ].filter(Boolean);
-
-        const displayAddress =
-          Array.from(new Set(parts)).join(", ") ||
-          "Barangay Tankulan, Manolo Fortich, Bukidnon 8705";
-
-        const finalArea =
-          detectedArea || "Barangay Tankulan";
-
-        setReportAddress(displayAddress);
-        setCommunityArea(finalArea);
-
-        notifyParent(
-          targetLat,
-          targetLng,
-          displayAddress,
-          finalArea
-        );
-      } catch {
-        if (requestId !== geocodeRequestRef.current) {
-          return;
-        }
-
-        const fallbackAddress =
-          "Barangay Tankulan, Manolo Fortich, Bukidnon 8705";
-
-        setReportAddress(fallbackAddress);
-        setCommunityArea("Barangay Tankulan");
-
-        notifyParent(
-          targetLat,
-          targetLng,
-          fallbackAddress,
-          "Barangay Tankulan"
-        );
-      } finally {
-        if (requestId === geocodeRequestRef.current) {
-          setFetchingAddress(false);
-        }
-      }
-    },
-    [notifyParent]
-  );
-
-  const updateReportLocation = useCallback(
-    (
-      targetLat: number,
-      targetLng: number,
-      targetAccuracy: number | null
-    ) => {
-      if (!isWithinTankulan(targetLat, targetLng)) {
-        setLocationError(
-          "Your current GPS position is outside the allowed Tankulan map area."
-        );
-        setLocationReady(false);
-        return;
-      }
-
-      setLocationError("");
-      setLat(targetLat);
-      setLng(targetLng);
-      setAccuracy(targetAccuracy);
-      setLocationReady(true);
+    } catch {
+      const fallbackArea =
+        findCommunityArea(reportAddress);
 
       const fallbackAddress =
-        "Barangay Tankulan, Manolo Fortich, Bukidnon 8705";
+        "Barangay Tankulan, Manolo Fortich, Bukidnon";
+
+      setReportAddress(fallbackAddress);
+      setCommunityArea(fallbackArea);
 
       notifyParent(
         targetLat,
         targetLng,
         fallbackAddress,
-        "Barangay Tankulan"
+        fallbackArea
       );
+    } finally {
+      setFetchingAddress(false);
+    }
+  };
 
-      void reverseGeocode(targetLat, targetLng);
-    },
-    [notifyParent, reverseGeocode]
-  );
+  const updateReportLocation = (
+    targetLat: number,
+    targetLng: number
+  ) => {
+    setLat(targetLat);
+    setLng(targetLng);
+    setHasCoordinates(true);
 
-  const getCurrentLocation = useCallback(() => {
-    if (!navigator.geolocation) {
+    if (!isWithinTankulan(targetLat, targetLng)) {
+      setFetchingAddress(false);
+      setCommunityArea("");
+      setReportAddress("Outside Barangay Tankulan");
       setLocationError(
-        "Your browser does not support GPS location."
+        "This location is outside Barangay Tankulan. Please move the pin inside the barangay boundary to continue."
+      );
+      notifyParent(
+        targetLat,
+        targetLng,
+        "Outside Barangay Tankulan",
+        ""
       );
       return;
     }
 
-    const requestId = ++locationRequestRef.current;
-
-    setLocating(true);
     setLocationError("");
-    setAccuracy(null);
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        if (requestId !== locationRequestRef.current) {
-          return;
-        }
-
-        const currentLat = position.coords.latitude;
-        const currentLng = position.coords.longitude;
-        const currentAccuracy = position.coords.accuracy;
-
-        if (!isWithinTankulan(currentLat, currentLng)) {
-          setLocating(false);
-          setLocationError(
-            "Your GPS position appears outside Barangay Tankulan. Please check your location settings and try again."
-          );
-          return;
-        }
-
-        const validAccuracy = Number.isFinite(currentAccuracy)
-          ? currentAccuracy
-          : null;
-
-        setLocating(false);
-
-        updateReportLocation(
-          currentLat,
-          currentLng,
-          validAccuracy
-        );
-      },
-      (error) => {
-        if (requestId !== locationRequestRef.current) {
-          return;
-        }
-
-        setLocating(false);
-
-        if (error.code === error.PERMISSION_DENIED) {
-          setLocationError(
-            "Location permission was denied. Please allow location access in your browser settings."
-          );
-        } else if (error.code === error.POSITION_UNAVAILABLE) {
-          setLocationError(
-            "Your device could not determine its location. Please check your GPS settings."
-          );
-        } else if (error.code === error.TIMEOUT) {
-          setLocationError(
-            "Getting your GPS location took too long. Please tap Refresh Location and try again."
-          );
-        } else {
-          setLocationError(
-            "Unable to retrieve your current location. Please try again."
-          );
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 30000,
-        maximumAge: 0,
-      }
-    );
-  }, [updateReportLocation]);
-
-  const handleRefreshLocation = () => {
-    getCurrentLocation();
+    reverseGeocode(targetLat, targetLng);
   };
 
   useEffect(() => {
-    if (initialSelectedLocation.current) {
-      updateReportLocation(
-        initialSelectedLocation.current.lat,
-        initialSelectedLocation.current.lng,
-        null
+    let cancelled = false;
+
+    async function initializeLocation() {
+      if (
+        typeof selectedLat === "number" &&
+        typeof selectedLng === "number"
+      ) {
+        setLat(selectedLat);
+        setLng(selectedLng);
+        setHasCoordinates(true);
+        if (isWithinTankulan(selectedLat, selectedLng)) {
+          await reverseGeocode(selectedLat, selectedLng);
+        } else {
+          setReportAddress("Outside Barangay Tankulan");
+          setLocationError(
+            "This location is outside Barangay Tankulan. Please move the pin inside the barangay boundary to continue."
+          );
+          notifyParent(
+            selectedLat,
+            selectedLng,
+            "Outside Barangay Tankulan",
+            ""
+          );
+        }
+      }
+
+      if (!navigator.geolocation) {
+        return;
+      }
+
+      setLocating(true);
+      setLocationError("");
+
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          if (cancelled) return;
+
+          const currentLat =
+            position.coords.latitude;
+          const currentLng =
+            position.coords.longitude;
+
+          setCurrentLocation({
+            lat: currentLat,
+            lng: currentLng,
+          });
+
+          if (
+            typeof selectedLat !== "number" ||
+            typeof selectedLng !== "number"
+          ) {
+            updateReportLocation(currentLat, currentLng);
+          }
+
+          setLocating(false);
+        },
+        () => {
+          if (!cancelled) {
+            setLocating(false);
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 0,
+        }
       );
-    } else {
-      getCurrentLocation();
     }
 
-    return () => {
-      locationRequestRef.current++;
-      geocodeRequestRef.current++;
-    };
-  }, [getCurrentLocation, updateReportLocation]);
+    initializeLocation();
 
-  const accuracyWarning =
-    accuracy !== null &&
-    accuracy > MAX_ACCEPTABLE_ACCURACY;
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleUseMyLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationError(
+        "Geolocation is not supported by this browser."
+      );
+      return;
+    }
+
+    setLocating(true);
+    setLocationError("");
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const currentLat =
+          position.coords.latitude;
+        const currentLng =
+          position.coords.longitude;
+
+        setCurrentLocation({
+          lat: currentLat,
+          lng: currentLng,
+        });
+
+        updateReportLocation(
+          currentLat,
+          currentLng
+        );
+
+        setLocating(false);
+      },
+      () => {
+        setLocationError(
+          "Couldn't get your current location. Please allow location access and try again."
+        );
+        setLocating(false);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
+    );
+  };
+
+  const eventHandlers = useMemo(
+    () => ({
+      dragend() {
+        const marker =
+          markerRef.current;
+
+        if (!marker) return;
+
+        const position =
+          marker.getLatLng();
+
+        updateReportLocation(
+          position.lat,
+          position.lng
+        );
+      },
+    }),
+    []
+  );
 
   return (
     <div className="space-y-3">
-      <div className="relative z-0 h-64 w-full overflow-hidden rounded-2xl border border-slate-300 shadow-inner sm:h-80">
-        <div className="pointer-events-auto absolute left-2 top-2 z-[40]">
+      <div className="relative h-80 w-full overflow-hidden rounded-2xl border border-slate-300 shadow-inner">
+        <div className="absolute left-2 top-2 z-[1000] flex gap-2">
           <button
             type="button"
-            onClick={handleRefreshLocation}
+            onClick={handleUseMyLocation}
             disabled={locating}
-            className="rounded-lg border border-slate-200 bg-white/95 px-3 py-2 text-[11px] font-bold text-emerald-800 shadow-md transition hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-60"
+            className="rounded-lg bg-white/95 px-3 py-2 text-[11px] font-bold text-emerald-800 shadow-md border border-slate-200 hover:bg-emerald-50 disabled:opacity-60"
           >
             <span className="inline-flex items-center gap-1.5">
-              <FiNavigation size={13} />
-              {locating ? "Getting Location..." : "Refresh Location"}
+              <FiNavigation size={12} />
+              {locating
+                ? "Locating..."
+                : "My Location"}
             </span>
           </button>
         </div>
 
-        <div className="pointer-events-auto absolute right-2 top-2 z-[40] flex rounded-lg border border-slate-200 bg-white/95 p-0.5 text-[11px] font-bold shadow-md">
+        <div className="absolute right-2 top-2 z-[1000] flex rounded-lg bg-white/95 p-0.5 shadow-md border border-slate-200 text-[11px] font-bold">
           <button
             type="button"
-            onClick={() => setTileType("street")}
+            onClick={() =>
+              setTileType("street")
+            }
             className={`rounded-md px-3 py-1.5 transition-all ${
               tileType === "street"
                 ? "bg-emerald-700 text-white"
@@ -493,7 +529,9 @@ export default function LocationPicker({
 
           <button
             type="button"
-            onClick={() => setTileType("satellite")}
+            onClick={() =>
+              setTileType("satellite")
+            }
             className={`rounded-md px-3 py-1.5 transition-all ${
               tileType === "satellite"
                 ? "bg-emerald-700 text-white"
@@ -506,11 +544,9 @@ export default function LocationPicker({
 
         <MapContainer
           center={[lat, lng]}
-          zoom={16}
-          minZoom={14}
-          maxZoom={19}
-          maxBounds={TANKULAN_BOUNDS}
-          maxBoundsViscosity={1.0}
+          zoom={17}
+          minZoom={12}
+          maxZoom={20}
           scrollWheelZoom={true}
           style={{
             height: "100%",
@@ -529,162 +565,115 @@ export default function LocationPicker({
             />
           )}
 
-          <RecenterOnChange lat={lat} lng={lng} />
+          <Polygon
+            positions={TANKULAN_BOUNDARY}
+            pathOptions={{
+              color: "#047857",
+              weight: 3,
+              fillColor: "#10b981",
+              fillOpacity: 0.12,
+              dashArray: "7 5",
+            }}
+          />
 
-          {locationReady && accuracy !== null && (
-            <Circle
-              center={[lat, lng]}
-              radius={Math.max(accuracy, 5)}
+          <MapClickHandler
+            onSelect={updateReportLocation}
+          />
+
+          <RecenterOnChange
+            lat={lat}
+            lng={lng}
+          />
+
+          {currentLocation && (
+            <CircleMarker
+              center={[
+                currentLocation.lat,
+                currentLocation.lng,
+              ]}
+              radius={7}
               pathOptions={{
-                color: "#2563eb",
-                fillColor: "#3b82f6",
-                fillOpacity: 0.13,
-                weight: 2,
+                color: "#ffffff",
+                fillColor: "#2563eb",
+                fillOpacity: 0.95,
+                weight: 3,
               }}
             />
           )}
 
-          {locationReady && (
-            <Marker
-              position={[lat, lng]}
-              icon={reportPinIcon}
-              draggable={false}
-              keyboard={false}
-            />
-          )}
+          <Marker
+            draggable={true}
+            eventHandlers={eventHandlers}
+            position={[lat, lng]}
+            icon={reportPinIcon}
+            ref={markerRef}
+          />
         </MapContainer>
-
-        {!locationReady && (
-          <div className="pointer-events-none absolute inset-0 z-[20] flex items-center justify-center bg-white/30">
-            <div className="rounded-xl bg-white/95 px-4 py-3 text-center shadow-lg">
-              <FiNavigation
-                size={22}
-                className="mx-auto animate-pulse text-emerald-700"
-              />
-
-              <p className="mt-2 text-xs font-extrabold text-slate-800">
-                {locating
-                  ? "Getting your GPS location..."
-                  : "Waiting for GPS location..."}
-              </p>
-            </div>
-          </div>
-        )}
       </div>
 
-      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[10px] font-bold text-slate-600">
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className="flex items-center gap-4 text-[10px] font-bold text-slate-600">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-full border-2 border-white bg-red-600 shadow" />
-            Current device location
+            <span className="h-3 w-3 rounded-full bg-blue-600 border-2 border-white shadow" />
+            Your current location
           </span>
 
-          {locationReady && (
-            <span className="inline-flex items-center gap-1.5 text-emerald-700">
-              <span className="h-2 w-2 rounded-full bg-emerald-600" />
-              Location detected
-            </span>
-          )}
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-3 w-3 rounded-full bg-red-600 border-2 border-white shadow" />
+            Waste report location
+          </span>
+        </div>
+
+        <div className={`rounded-xl border p-3 text-xs font-bold ${
+          hasCoordinates && !isWithinTankulan(lat, lng)
+            ? "border-rose-200 bg-rose-50 text-rose-700"
+            : "border-emerald-200 bg-emerald-50 text-emerald-800"
+        }`}>
+          {hasCoordinates && !isWithinTankulan(lat, lng)
+            ? "Outside Barangay Tankulan — reporting is not allowed at this location. Drag the pin or tap the map inside the boundary."
+            : "Inside Barangay Tankulan — this location can be used for your report."}
         </div>
 
         <div>
           <p className="text-[9px] font-black uppercase tracking-wider text-slate-400">
-            Current Location Address
+            Report Address
           </p>
 
           <p className="mt-1 text-xs font-extrabold leading-5 text-slate-900">
             {fetchingAddress
-              ? "Identifying your location..."
-              : locationReady
-                ? reportAddress
-                : "Waiting for your device GPS location..."}
+              ? "Identifying location..."
+              : reportAddress}
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
             <p className="text-[9px] font-black uppercase tracking-wider text-slate-400">
               Community Area
             </p>
 
             <p className="mt-1 text-xs font-black text-emerald-800">
-              {locationReady
-                ? communityArea || "Barangay Tankulan"
-                : "Waiting for GPS..."}
+              {communityArea ||
+                "Not automatically identified"}
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
             <p className="text-[9px] font-black uppercase tracking-wider text-slate-400">
-              GPS Coordinates
+              Coordinates
             </p>
 
             <p className="mt-1 font-mono text-[10px] font-black text-slate-800">
-              {locationReady
-                ? `${lat.toFixed(6)}, ${lng.toFixed(6)}`
-                : "Not available yet"}
+              {lat.toFixed(6)}, {lng.toFixed(6)}
             </p>
-          </div>
-        </div>
-
-        {accuracy !== null && (
-          <div
-            className={`rounded-xl border p-3 ${
-              accuracyWarning
-                ? "border-amber-200 bg-amber-50"
-                : "border-emerald-200 bg-emerald-50"
-            }`}
-          >
-            <p
-              className={`text-xs font-extrabold ${
-                accuracyWarning
-                  ? "text-amber-800"
-                  : "text-emerald-800"
-              }`}
-            >
-              GPS Accuracy: ±{Math.round(accuracy)} meters
-            </p>
-
-            <p
-              className={`mt-1 text-[11px] leading-relaxed ${
-                accuracyWarning
-                  ? "text-amber-700"
-                  : "text-emerald-700"
-              }`}
-            >
-              {accuracyWarning
-                ? "Your device is providing an approximate location. Enable Precise Location and try refreshing your GPS in an open area."
-                : "Your device is currently providing a more accurate location estimate."}
-            </p>
-          </div>
-        )}
-
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-          <div className="flex items-start gap-2">
-            <FiMapPin
-              size={16}
-              className="mt-0.5 shrink-0 text-emerald-700"
-            />
-
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-wide text-emerald-800">
-                Automatic Location
-              </p>
-
-              <p className="mt-1 text-xs leading-relaxed text-emerald-900">
-                CERMS detects your location once using your device GPS. The marker stays in place and cannot be dragged. Use Refresh Location to obtain a new GPS reading.
-              </p>
-            </div>
           </div>
         </div>
       </div>
 
       {locationError && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3">
-          <p className="text-xs font-semibold leading-relaxed text-rose-700">
-            {locationError}
-          </p>
-        </div>
+        <p className="text-xs font-semibold text-rose-600">
+          {locationError}
+        </p>
       )}
     </div>
   );

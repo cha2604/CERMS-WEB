@@ -20,6 +20,7 @@ import {
   FiFileText,
   FiInfo,
   FiMapPin,
+  FiStar,
   FiTrash2,
   FiXCircle,
 } from "react-icons/fi";
@@ -89,6 +90,15 @@ interface StatusHistory {
   changed_at: string;
 }
 
+interface ReportFeedback {
+  id: string;
+  report_id: string;
+  user_id: string;
+  rating: number;
+  comment: string | null;
+  created_at: string;
+}
+
 function normalizeStatus(status: string) {
   return status === "On-going" ? "Ongoing" : status;
 }
@@ -142,6 +152,23 @@ function getSeverityBadgeClass(severity?: string | null) {
   }
 }
 
+function getRatingLabel(rating: number) {
+  switch (rating) {
+    case 1:
+      return "Poor";
+    case 2:
+      return "Fair";
+    case 3:
+      return "Good";
+    case 4:
+      return "Very Good";
+    case 5:
+      return "Excellent";
+    default:
+      return "Select your rating";
+  }
+}
+
 export default function ReportDetails() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -151,15 +178,26 @@ export default function ReportDetails() {
 
   const [report, setReport] = useState<ReportDetail | null>(null);
   const [history, setHistory] = useState<StatusHistory[]>([]);
-  const [completionProof, setCompletionProof] = useState<CompletionProof | null>(null);
+  const [completionProof, setCompletionProof] =
+    useState<CompletionProof | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [proofLoading, setProofLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [saveError, setSaveError] = useState("");
+
+  const [feedback, setFeedback] = useState<ReportFeedback | null>(null);
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [selectedRating, setSelectedRating] = useState(0);
+  const [feedbackComment, setFeedbackComment] = useState("");
+  const [feedbackError, setFeedbackError] = useState("");
+  const [feedbackSuccess, setFeedbackSuccess] = useState("");
 
   const [editData, setEditData] = useState({
     waste_type: "",
@@ -216,6 +254,50 @@ export default function ReportDetails() {
     }
   };
 
+  const loadFeedback = async (reportId: string) => {
+    try {
+      setFeedbackLoading(true);
+      setFeedbackError("");
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError) {
+        throw authError;
+      }
+
+      if (!user) {
+        setFeedback(null);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("report_feedback")
+        .select("id, report_id, user_id, rating, comment, created_at")
+        .eq("report_id", reportId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (error) {
+        throw error;
+      }
+
+      setFeedback(data as ReportFeedback | null);
+
+      if (data) {
+        setSelectedRating(data.rating);
+        setFeedbackComment(data.comment || "");
+      }
+    } catch (error) {
+      console.error("Failed to load report feedback:", error);
+      setFeedbackError("Unable to load your feedback. Please refresh the page.");
+    } finally {
+      setFeedbackLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (!id) {
       setErrorMsg("Report ID is missing.");
@@ -258,10 +340,15 @@ export default function ReportDetails() {
         });
 
         if (normalizeStatus(currentReport.status) === "Resolved") {
-          await loadCompletionProof(id);
+          await Promise.all([
+            loadCompletionProof(id),
+            loadFeedback(id),
+          ]);
         } else {
           setCompletionProof(null);
           setProofLoading(false);
+          setFeedback(null);
+          setFeedbackLoading(false);
         }
 
         await loadReportHistory(id);
@@ -306,6 +393,18 @@ export default function ReportDetails() {
           fetchReportDetails();
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "report_feedback",
+          filter: `report_id=eq.${id}`,
+        },
+        () => {
+          loadFeedback(id);
+        }
+      )
       .subscribe();
 
     return () => {
@@ -334,6 +433,68 @@ export default function ReportDetails() {
       window.clearTimeout(timer);
     };
   }, [loading, report, searchParams]);
+
+  const handleSubmitFeedback = async () => {
+    if (!report || normalizeStatus(report.status) !== "Resolved") {
+      return;
+    }
+
+    if (selectedRating < 1 || selectedRating > 5) {
+      setFeedbackError("Please select a star rating before submitting.");
+      return;
+    }
+
+    try {
+      setSubmittingFeedback(true);
+      setFeedbackError("");
+      setFeedbackSuccess("");
+
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
+
+      if (authError) {
+        throw authError;
+      }
+
+      if (!user) {
+        throw new Error("Please log in again to submit your feedback.");
+      }
+
+      const { data, error } = await supabase
+        .from("report_feedback")
+        .insert({
+          report_id: report.id,
+          user_id: user.id,
+          rating: selectedRating,
+          comment: feedbackComment.trim() || null,
+        })
+        .select("id, report_id, user_id, rating, comment, created_at")
+        .single();
+
+      if (error) {
+        if (error.code === "23505") {
+          throw new Error("You have already submitted feedback for this report.");
+        }
+
+        throw error;
+      }
+
+      setFeedback(data as ReportFeedback);
+      setFeedbackSuccess("Thank you! Your feedback has been submitted successfully.");
+    } catch (error) {
+      console.error("Failed to submit report feedback:", error);
+
+      setFeedbackError(
+        error instanceof Error
+          ? error.message
+          : "Failed to submit your feedback. Please try again."
+      );
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
 
   const handleDelete = async () => {
     if (!report || !id) return;
@@ -590,7 +751,6 @@ export default function ReportDetails() {
 
   const currentStatus = normalizeStatus(report.status);
   const currentSeverity = report.severity || "Not assessed";
-
   const beforePhoto = report.image_urls?.[0] || null;
 
   const afterPhoto =
@@ -635,8 +795,7 @@ export default function ReportDetails() {
               </h1>
 
               <p className="mt-1 font-mono text-xs font-bold text-slate-500">
-                Report #
-                {report.id.slice(0, 8).toUpperCase()}
+                Report #{report.id.slice(0, 8).toUpperCase()}
               </p>
 
               <div className="mt-2 flex items-center gap-2 text-xs font-semibold text-slate-500">
@@ -655,10 +814,7 @@ export default function ReportDetails() {
               <p className="text-[9px] font-black uppercase tracking-wider opacity-70">
                 Status
               </p>
-
-              <p className="mt-1 text-sm font-black">
-                {currentStatus}
-              </p>
+              <p className="mt-1 text-sm font-black">{currentStatus}</p>
             </div>
 
             <div
@@ -668,12 +824,10 @@ export default function ReportDetails() {
             >
               <div className="flex items-center gap-2">
                 <FiAlertTriangle size={15} />
-
                 <div>
                   <p className="text-[9px] font-black uppercase tracking-wider opacity-70">
                     Automated Severity
                   </p>
-
                   <p className="mt-1 text-sm font-black">
                     {currentSeverity}
                   </p>
@@ -689,12 +843,8 @@ export default function ReportDetails() {
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
             <FiCamera size={17} />
           </div>
-
           <div>
-            <h2 className="font-black text-slate-900">
-              Photo Evidence
-            </h2>
-
+            <h2 className="font-black text-slate-900">Photo Evidence</h2>
             <p className="mt-1 text-xs font-medium text-slate-500">
               Original report photo and verified cleanup evidence
             </p>
@@ -707,7 +857,6 @@ export default function ReportDetails() {
               <h3 className="text-sm font-black text-slate-700">
                 BEFORE CLEANUP
               </h3>
-
               <span className="rounded-full bg-slate-100 px-3 py-1 text-[10px] font-black text-slate-600">
                 Your Original Photo
               </span>
@@ -733,10 +882,9 @@ export default function ReportDetails() {
               <h3 className="text-sm font-black text-emerald-700">
                 AFTER CLEANUP
               </h3>
-
             </div>
 
-            {afterPhoto ? ( 
+            {afterPhoto ? (
               <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-slate-100">
                 <img
                   src={afterPhoto}
@@ -749,11 +897,9 @@ export default function ReportDetails() {
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-200 text-slate-500">
                   <FiClock size={22} />
                 </div>
-
                 <p className="mt-4 text-sm font-black text-slate-600">
                   Cleanup proof not available yet
                 </p>
-
                 <p className="mt-2 max-w-xs text-xs font-medium leading-5 text-slate-400">
                   The after-cleanup photo will appear here once the barangay verifies the staff's completion.
                 </p>
@@ -761,7 +907,6 @@ export default function ReportDetails() {
             ) : proofLoading ? (
               <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-slate-200 bg-slate-50">
                 <div className="h-8 w-8 animate-spin rounded-full border-4 border-emerald-100 border-t-emerald-700" />
-
                 <p className="mt-3 text-xs font-bold text-slate-500">
                   Loading verified cleanup photo...
                 </p>
@@ -769,11 +914,9 @@ export default function ReportDetails() {
             ) : (
               <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-amber-200 bg-amber-50 p-6 text-center">
                 <FiInfo size={25} className="text-amber-600" />
-
                 <p className="mt-3 text-sm font-black text-amber-800">
                   Cleanup photo unavailable
                 </p>
-
                 <p className="mt-2 max-w-xs text-xs font-medium leading-5 text-amber-700">
                   This report is marked as resolved, but its verified completion photo could not be loaded.
                 </p>
@@ -789,16 +932,13 @@ export default function ReportDetails() {
                 size={20}
                 className="mt-0.5 shrink-0 text-emerald-700"
               />
-
               <div>
                 <p className="text-xs font-black text-emerald-800">
                   Cleanup Verified
                 </p>
-
                 <p className="mt-1 text-xs font-medium leading-5 text-emerald-700">
                   The barangay administrator has reviewed and approved the staff's completion photo.
                 </p>
-
                 {completionProof?.submitted_at && (
                   <p className="mt-2 text-[10px] font-semibold text-emerald-700">
                     Completion submitted:{" "}
@@ -811,15 +951,199 @@ export default function ReportDetails() {
         )}
       </section>
 
+      {currentStatus === "Resolved" && (
+        <section className="overflow-hidden rounded-3xl border border-amber-200 bg-white shadow-sm">
+          <div className="border-b border-amber-100 bg-amber-50 px-6 py-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <FiStar size={22} />
+              </div>
+              <div>
+                <h2 className="font-black text-slate-900">
+                  Rate the Barangay Response
+                </h2>
+                <p className="mt-1 text-xs font-medium text-slate-600">
+                  Share your experience with the handling of this waste concern.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6">
+            {feedbackLoading ? (
+              <div className="flex items-center gap-3 py-4 text-sm font-semibold text-slate-500">
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-amber-100 border-t-amber-600" />
+                Loading your feedback...
+              </div>
+            ) : feedback ? (
+              <div>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-sm font-black text-slate-900">
+                      Thank you for sharing your feedback!
+                    </p>
+                    <p className="mt-1 text-xs font-medium text-slate-500">
+                      You have already rated this resolved report.
+                    </p>
+                  </div>
+                  <span className="w-fit rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[10px] font-black text-emerald-700">
+                    Feedback Submitted
+                  </span>
+                </div>
+
+                <div className="mt-5 flex items-center gap-1">
+                  {Array.from({ length: 5 }, (_, index) => (
+                    <FiStar
+                      key={index}
+                      size={27}
+                      className={
+                        index < feedback.rating
+                          ? "fill-amber-400 text-amber-500"
+                          : "text-slate-300"
+                      }
+                    />
+                  ))}
+                  <span className="ml-2 text-sm font-black text-slate-800">
+                    {feedback.rating}/5
+                  </span>
+                </div>
+
+                <p className="mt-2 text-xs font-bold text-amber-700">
+                  {getRatingLabel(feedback.rating)}
+                </p>
+
+                {feedback.comment ? (
+                  <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                    <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      Your Feedback
+                    </p>
+                    <p className="mt-2 whitespace-pre-wrap text-sm font-medium leading-6 text-slate-700">
+                      {feedback.comment}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-4 text-xs italic text-slate-400">
+                    No written comment was provided.
+                  </p>
+                )}
+
+                <p className="mt-4 text-[10px] font-semibold text-slate-400">
+                  Submitted {formatDateTime(feedback.created_at)}
+                </p>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm font-bold text-slate-800">
+                  How would you rate the barangay's response to your report?
+                </p>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  {Array.from({ length: 5 }, (_, index) => {
+                    const value = index + 1;
+                    const isSelected = value <= selectedRating;
+
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => {
+                          setSelectedRating(value);
+                          setFeedbackError("");
+                        }}
+                        disabled={submittingFeedback}
+                        aria-label={`Rate ${value} out of 5 stars`}
+                        className="rounded-lg p-1 transition hover:scale-110 disabled:opacity-50"
+                      >
+                        <FiStar
+                          size={34}
+                          className={
+                            isSelected
+                              ? "fill-amber-400 text-amber-500"
+                              : "text-slate-300"
+                          }
+                        />
+                      </button>
+                    );
+                  })}
+
+                  <span className="ml-2 text-sm font-black text-amber-700">
+                    {getRatingLabel(selectedRating)}
+                  </span>
+                </div>
+
+                <div className="mt-6">
+                  <label
+                    htmlFor="report-feedback-comment"
+                    className="text-xs font-black text-slate-700"
+                  >
+                    Additional Comments
+                    <span className="ml-1 font-medium text-slate-400">
+                      (Optional)
+                    </span>
+                  </label>
+
+                  <textarea
+                    id="report-feedback-comment"
+                    rows={4}
+                    maxLength={1000}
+                    value={feedbackComment}
+                    onChange={(event) =>
+                      setFeedbackComment(event.target.value)
+                    }
+                    disabled={submittingFeedback}
+                    placeholder="Share your thoughts about the barangay's response and cleanup..."
+                    className="mt-2 w-full resize-none rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-700 outline-none transition focus:border-amber-400 focus:ring-4 focus:ring-amber-100 disabled:bg-slate-50"
+                  />
+
+                  <p className="mt-1 text-right text-[10px] font-medium text-slate-400">
+                    {feedbackComment.length}/1000
+                  </p>
+                </div>
+
+                {feedbackError && (
+                  <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700">
+                    {feedbackError}
+                  </div>
+                )}
+
+                {feedbackSuccess && (
+                  <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-700">
+                    {feedbackSuccess}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleSubmitFeedback}
+                  disabled={submittingFeedback || selectedRating === 0}
+                  className="mt-5 w-full rounded-xl bg-amber-500 px-5 py-3.5 text-sm font-black text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {submittingFeedback
+                    ? "Submitting Feedback..."
+                    : "Submit Feedback"}
+                </button>
+
+                <p className="mt-3 text-center text-[10px] font-medium leading-5 text-slate-400">
+                  You can submit feedback only once for this report.
+                </p>
+              </>
+            )}
+
+            {feedbackError && feedback && (
+              <p className="mt-3 text-xs font-semibold text-rose-600">
+                {feedbackError}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="mb-5 flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
             <FiFileText size={17} />
           </div>
-
-          <h2 className="font-black text-slate-900">
-            Report Details
-          </h2>
+          <h2 className="font-black text-slate-900">Report Details</h2>
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -877,7 +1201,6 @@ export default function ReportDetails() {
                 className="mt-0.5 shrink-0 text-emerald-700"
                 size={18}
               />
-
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">
                   Location
@@ -924,7 +1247,6 @@ export default function ReportDetails() {
                     attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                   />
-
                   <Marker
                     position={[
                       report.latitude as number,
@@ -951,12 +1273,8 @@ export default function ReportDetails() {
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-700 text-white">
             <FiClock size={19} />
           </div>
-
           <div>
-            <h2 className="font-black text-slate-900">
-              Report Progress
-            </h2>
-
+            <h2 className="font-black text-slate-900">Report Progress</h2>
             <p className="mt-0.5 text-xs font-semibold text-slate-500">
               Track what is happening with your report
             </p>
@@ -997,21 +1315,16 @@ export default function ReportDetails() {
                       {(label === "Submitted" ||
                         label === "Assigned" ||
                         isResolved) && (
-                        <FiCheck
-                          size={11}
-                          className="text-white"
-                        />
+                        <FiCheck size={11} className="text-white" />
                       )}
                     </div>
 
                     <p className="text-sm font-black text-slate-900">
                       {label}
                     </p>
-
                     <p className="mt-1 text-[11px] font-semibold text-slate-400">
                       {formatDateTime(event.changed_at)}
                     </p>
-
                     {note && (
                       <p className="mt-2 text-sm font-medium leading-6 text-slate-600">
                         {note}
@@ -1025,13 +1338,10 @@ export default function ReportDetails() {
                 currentStatus !== "Rejected" && (
                   <div className="relative pl-10">
                     <span className="absolute left-[9px] top-0 h-5 w-0.5 bg-violet-200" />
-
                     <span className="absolute left-0 top-5 h-5 w-5 rounded-full border-2 border-slate-300 bg-white ring-4 ring-slate-50" />
-
                     <p className="pt-4 text-sm font-black text-slate-400">
                       Resolved
                     </p>
-
                     <p className="mt-1 text-xs font-semibold text-slate-400">
                       Waiting for completion.
                     </p>
@@ -1047,10 +1357,7 @@ export default function ReportDetails() {
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
             <FiInfo size={17} />
           </div>
-
-          <h2 className="font-black text-slate-900">
-            Barangay Update
-          </h2>
+          <h2 className="font-black text-slate-900">Barangay Update</h2>
         </div>
 
         <div className="p-5">
@@ -1061,12 +1368,10 @@ export default function ReportDetails() {
                   className="mt-0.5 shrink-0 text-rose-600"
                   size={18}
                 />
-
                 <div>
                   <p className="text-xs font-black text-rose-800">
                     Report Rejected
                   </p>
-
                   <p className="mt-1 text-xs font-medium leading-5 text-rose-700">
                     {report.rejection_reason ||
                       "The barangay rejected this report."}
@@ -1079,7 +1384,6 @@ export default function ReportDetails() {
               <p className="text-xs font-black text-blue-800">
                 Barangay Official Update
               </p>
-
               <p className="mt-2 whitespace-pre-wrap text-sm font-medium leading-6 text-blue-900">
                 {report.remarks}
               </p>
@@ -1091,12 +1395,10 @@ export default function ReportDetails() {
                   className="mt-0.5 shrink-0 text-blue-600"
                   size={18}
                 />
-
                 <div>
                   <p className="text-xs font-black text-blue-800">
                     No remarks yet.
                   </p>
-
                   <p className="mt-1 text-xs font-medium leading-5 text-blue-700">
                     You will see updates here once the barangay takes action on your report.
                   </p>
@@ -1120,7 +1422,6 @@ export default function ReportDetails() {
                 <FiCheckCircle size={16} />
                 {saving ? "Saving..." : "Save Changes"}
               </button>
-
               <button
                 type="button"
                 onClick={handleCancelEditing}

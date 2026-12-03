@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  latLngBounds,
   type CircleMarker as LeafletCircleMarker,
 } from "leaflet";
 import {
@@ -55,13 +54,6 @@ const DEFAULT_CENTER: [number, number] = [
   124.867,
 ];
 
-const TANKULAN_VIEW_BOUNDS: [
-  [number, number],
-  [number, number]
-] = [
-  [8.341, 124.849],
-  [8.393, 124.885],
-];
 
 const MONTHS = [
   "January",
@@ -148,18 +140,6 @@ function isInsideTankulan(
   return isPointInRing(latitude, longitude, TANKULAN_RING);
 }
 
-function isInsideTankulanView(
-  latitude: number,
-  longitude: number
-) {
-  return (
-    latitude >= TANKULAN_VIEW_BOUNDS[0][0] &&
-    latitude <= TANKULAN_VIEW_BOUNDS[1][0] &&
-    longitude >= TANKULAN_VIEW_BOUNDS[0][1] &&
-    longitude <= TANKULAN_VIEW_BOUNDS[1][1]
-  );
-}
-
 function normalizeSeverity(
   severity: string | null | undefined
 ): SeverityLevel {
@@ -175,7 +155,7 @@ function normalizeSeverity(
 function getSeverityColor(severity: SeverityLevel) {
   switch (severity) {
     case "High":
-      return "#ea580c";
+      return "#dc2626";
     case "Moderate":
       return "#eab308";
     case "Low":
@@ -219,24 +199,6 @@ function getStatusBadge(status: string) {
   }
 }
 
-function FitBoundaryToMap() {
-  const map = useMap();
-
-  useEffect(() => {
-    const bounds = latLngBounds(TANKULAN_LATLNG);
-
-    if (bounds.isValid()) {
-      map.fitBounds(bounds.pad(0.08), {
-        padding: [12, 12],
-        animate: false,
-      });
-
-      map.setMaxBounds(TANKULAN_VIEW_BOUNDS);
-    }
-  }, [map]);
-
-  return null;
-}
 
 function OutsideTankulanMask() {
   const map = useMap();
@@ -381,8 +343,7 @@ export default function AdminMap() {
       reports.filter(
         (report) =>
           typeof report.latitude === "number" &&
-          typeof report.longitude === "number" &&
-          isInsideTankulanView(report.latitude, report.longitude)
+          typeof report.longitude === "number"
       ),
     [reports]
   );
@@ -849,11 +810,11 @@ export default function AdminMap() {
                 zoom={14}
                 minZoom={13}
                 maxZoom={19}
-                maxBounds={TANKULAN_VIEW_BOUNDS}
-                maxBoundsViscosity={1.0}
-                scrollWheelZoom
-                zoomControl={false}
-                preferCanvas
+maxBounds={[[8.2, 124.7], [8.5, 125.0]]}
+          maxBoundsViscosity={0.5}
+          scrollWheelZoom
+          zoomControl={false}
+          preferCanvas
                 style={{
                   height: "100%",
                   width: "100%",
@@ -875,8 +836,6 @@ export default function AdminMap() {
                 )}
 
                 <ZoomControl position="bottomright" />
-
-                <FitBoundaryToMap />
 
                 <OutsideTankulanMask />
 

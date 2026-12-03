@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import {
   Navigate,
@@ -9,35 +10,41 @@ import {
 
 import Layout from "../pages/admin/Layout";
 import AdminLogin from "../pages/admin/AdminLogin";
-import AdminDashboard from "../pages/admin/Dashboard";
-import AdminReports from "../pages/admin/Reports";
-import AdminMap from "../pages/admin/Map";
-import AdminReportDetails from "../pages/admin/ReportDetails";
+import Dashboard from "../pages/admin/Dashboard";
+import Reports from "../pages/admin/Reports";
+import Map from "../pages/admin/Map";
+import ReportDetails from "../pages/admin/ReportDetails";
 import CompletionReview from "../pages/admin/CompletionReview";
 import Users from "../pages/admin/Users";
 import StaffAccounts from "../pages/admin/StaffAccounts";
 import Archive from "../pages/admin/Archive";
 import Notifications from "../pages/admin/Notifications";
 import WasteWeighing from "../pages/admin/WasteWeighing";
+import Feedback from "../pages/admin/Feedback";
+
 import { supabase } from "../lib/supabase";
 
 function AdminProtectedRoute() {
   const location = useLocation();
-
   const [checking, setChecking] = useState(true);
   const [authorized, setAuthorized] = useState(false);
 
   useEffect(() => {
-    let mounted = true;
+    let active = true;
 
-    async function checkAdminSession() {
+    const verifyAdmin = async () => {
       try {
         const {
           data: { session },
+          error: sessionError,
         } = await supabase.auth.getSession();
 
-        if (!session?.user) {
-          if (mounted) {
+        if (sessionError) {
+          throw sessionError;
+        }
+
+        if (!session) {
+          if (active) {
             setAuthorized(false);
             setChecking(false);
           }
@@ -45,54 +52,52 @@ function AdminProtectedRoute() {
           return;
         }
 
-        const {
-          data: profile,
-          error,
-        } = await supabase
+        const { data: profile, error: profileError } = await supabase
           .from("profiles")
           .select("role")
           .eq("id", session.user.id)
           .maybeSingle();
 
-        if (error) {
-          throw error;
+        if (profileError) {
+          throw profileError;
         }
 
-        if (!mounted) {
-          return;
+        if (active) {
+          setAuthorized(profile?.role === "admin");
+          setChecking(false);
         }
-
-        setAuthorized(profile?.role === "admin");
-        setChecking(false);
       } catch (error) {
-        console.error("Failed to verify admin session:", error);
+        console.error("Admin authorization check failed:", error);
 
-        if (mounted) {
+        if (active) {
           setAuthorized(false);
           setChecking(false);
         }
       }
-    }
+    };
 
-    checkAdminSession();
+    verifyAdmin();
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(() => {
-      checkAdminSession();
+      verifyAdmin();
     });
 
     return () => {
-      mounted = false;
+      active = false;
       subscription.unsubscribe();
     };
-  }, [location.pathname]);
+  }, []);
 
   if (checking) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="text-sm font-semibold text-slate-500">
-          Verifying admin session...
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <div className="text-center">
+          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-emerald-100 border-t-emerald-700" />
+          <p className="mt-3 text-sm font-bold text-slate-500">
+            Verifying administrator access...
+          </p>
         </div>
       </div>
     );
@@ -102,10 +107,8 @@ function AdminProtectedRoute() {
     return (
       <Navigate
         to="/login"
+        state={{ from: location }}
         replace
-        state={{
-          from: location.pathname,
-        }}
       />
     );
   }
@@ -117,16 +120,6 @@ export default function AdminAppRouter() {
   return (
     <Routes>
       <Route
-        path="/"
-        element={
-          <Navigate
-            to="/login"
-            replace
-          />
-        }
-      />
-
-      <Route
         path="/login"
         element={<AdminLogin />}
       />
@@ -134,18 +127,33 @@ export default function AdminAppRouter() {
       <Route element={<AdminProtectedRoute />}>
         <Route element={<Layout />}>
           <Route
+            path="/"
+            element={
+              <Navigate
+                to="/dashboard"
+                replace
+              />
+            }
+          />
+
+          <Route
             path="/dashboard"
-            element={<AdminDashboard />}
+            element={<Dashboard />}
           />
 
           <Route
             path="/map"
-            element={<AdminMap />}
+            element={<Map />}
           />
 
           <Route
             path="/reports"
-            element={<AdminReports />}
+            element={<Reports />}
+          />
+
+          <Route
+            path="/feedback"
+            element={<Feedback />}
           />
 
           <Route
@@ -175,7 +183,7 @@ export default function AdminAppRouter() {
 
           <Route
             path="/report/:id"
-            element={<AdminReportDetails />}
+            element={<ReportDetails />}
           />
 
           <Route
@@ -189,7 +197,7 @@ export default function AdminAppRouter() {
         path="*"
         element={
           <Navigate
-            to="/login"
+            to="/dashboard"
             replace
           />
         }
