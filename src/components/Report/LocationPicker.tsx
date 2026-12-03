@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CircleMarker,
@@ -32,59 +33,88 @@ function isPointOnSegment(
   start: [number, number],
   end: [number, number]
 ) {
-  const epsilon = 1e-9;
-  const cross =
-    (latitude - start[1]) * (end[0] - start[0]) -
-    (longitude - start[0]) * (end[1] - start[1]);
+  const epsilon = 1e-10;
 
-  if (Math.abs(cross) > epsilon) return false;
+  const dx = end[0] - start[0];
+  const dy = end[1] - start[1];
+  const px = longitude - start[0];
+  const py = latitude - start[1];
 
-  const dot =
-    (longitude - start[0]) * (end[0] - start[0]) +
-    (latitude - start[1]) * (end[1] - start[1]);
-  if (dot < -epsilon) return false;
+  const cross = px * dy - py * dx;
 
-  const lengthSquared =
-    (end[0] - start[0]) ** 2 +
-    (latitude - start[1]) ** 2;
+  if (Math.abs(cross) > epsilon) {
+    return false;
+  }
 
-  return dot <= lengthSquared + epsilon;
+  const dot = px * dx + py * dy;
+  const lengthSquared = dx * dx + dy * dy;
+
+  return (
+    dot >= -epsilon &&
+    dot <= lengthSquared + epsilon
+  );
 }
 
 export function isWithinTankulan(
   latitude: number,
   longitude: number
 ) {
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+  if (
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
     return false;
   }
 
   let inside = false;
 
-  for (let i = 0, j = TANKULAN_RING.length - 1; i < TANKULAN_RING.length; j = i++) {
+  for (
+    let i = 0, j = TANKULAN_RING.length - 1;
+    i < TANKULAN_RING.length;
+    j = i++
+  ) {
     const current = TANKULAN_RING[i];
     const previous = TANKULAN_RING[j];
 
-    if (isPointOnSegment(longitude, latitude, previous, current)) {
+    if (
+      isPointOnSegment(
+        longitude,
+        latitude,
+        previous,
+        current
+      )
+    ) {
       return true;
     }
 
     const intersects =
-      current[1] > latitude !== previous[1] > latitude &&
+      (current[1] > latitude) !==
+        (previous[1] > latitude) &&
       longitude <
-        ((previous[0] - current[0]) * (latitude - current[1])) /
+        ((previous[0] - current[0]) *
+          (latitude - current[1])) /
           (previous[1] - current[1]) +
           current[0];
 
-    if (intersects) inside = !inside;
+    if (intersects) {
+      inside = !inside;
+    }
   }
 
   return inside;
 }
 
-const TANKULAN_BOUNDARY: [number, number][] = TANKULAN_RING.map(
-  ([longitude, latitude]) => [latitude, longitude]
-);
+const TANKULAN_BOUNDARY: [number, number][] =
+  TANKULAN_RING.map(
+    ([longitude, latitude]) => [
+      latitude,
+      longitude,
+    ]
+  );
 
 const TANKULAN_AREAS = [
   "CENTRO",
@@ -208,7 +238,10 @@ export default function LocationPicker({
   const [lng, setLng] = useState(initialLng);
 
   const [currentLocation, setCurrentLocation] =
-    useState<{ lat: number; lng: number } | null>(null);
+    useState<{
+      lat: number;
+      lng: number;
+    } | null>(null);
 
   const [reportAddress, setReportAddress] =
     useState("Barangay Tankulan, Manolo Fortich, Bukidnon");
@@ -216,7 +249,7 @@ export default function LocationPicker({
   const [hasCoordinates, setHasCoordinates] =
     useState(
       typeof selectedLat === "number" &&
-      typeof selectedLng === "number"
+        typeof selectedLng === "number"
     );
 
   const [communityArea, setCommunityArea] =
@@ -235,6 +268,7 @@ export default function LocationPicker({
     useState<"street" | "satellite">("street");
 
   const markerRef = useRef<L.Marker>(null);
+  const locationRequestRef = useRef(0);
 
   const notifyParent = (
     targetLat: number,
@@ -250,20 +284,33 @@ export default function LocationPicker({
     );
 
     onLocationSelect?.(
-      { lat: targetLat, lng: targetLng },
+      {
+        lat: targetLat,
+        lng: targetLng,
+      },
       address
     );
 
     onSelectLocation?.(
-      { lat: targetLat, lng: targetLng },
+      {
+        lat: targetLat,
+        lng: targetLng,
+      },
       address
     );
   };
 
   const reverseGeocode = async (
     targetLat: number,
-    targetLng: number
+    targetLng: number,
+    requestId: number
   ) => {
+    if (
+      requestId !== locationRequestRef.current
+    ) {
+      return;
+    }
+
     setFetchingAddress(true);
 
     try {
@@ -281,11 +328,21 @@ export default function LocationPicker({
       }
 
       const data = await response.json();
+
+      if (
+        requestId !== locationRequestRef.current
+      ) {
+        return;
+      }
+
       const address = data?.address || {};
+
       const addressParts = Object.values(address)
         .filter(Boolean)
         .join(", ");
-      const sourceText = `${data?.display_name || ""} ${addressParts}`;
+
+      const sourceText =
+        `${data?.display_name || ""} ${addressParts}`;
 
       const detectedArea =
         findCommunityArea(sourceText);
@@ -304,23 +361,30 @@ export default function LocationPicker({
         detectedArea
       );
     } catch {
-      const fallbackArea =
-        findCommunityArea(reportAddress);
+      if (
+        requestId !== locationRequestRef.current
+      ) {
+        return;
+      }
 
       const fallbackAddress =
         "Barangay Tankulan, Manolo Fortich, Bukidnon";
 
       setReportAddress(fallbackAddress);
-      setCommunityArea(fallbackArea);
+      setCommunityArea("");
 
       notifyParent(
         targetLat,
         targetLng,
         fallbackAddress,
-        fallbackArea
+        ""
       );
     } finally {
-      setFetchingAddress(false);
+      if (
+        requestId === locationRequestRef.current
+      ) {
+        setFetchingAddress(false);
+      }
     }
   };
 
@@ -328,28 +392,53 @@ export default function LocationPicker({
     targetLat: number,
     targetLng: number
   ) => {
+    const requestId =
+      ++locationRequestRef.current;
+
     setLat(targetLat);
     setLng(targetLng);
     setHasCoordinates(true);
+    setLocationError("");
 
-    if (!isWithinTankulan(targetLat, targetLng)) {
+    if (
+      !isWithinTankulan(
+        targetLat,
+        targetLng
+      )
+    ) {
       setFetchingAddress(false);
       setCommunityArea("");
       setReportAddress("Outside Barangay Tankulan");
+
       setLocationError(
         "This location is outside Barangay Tankulan. Please move the pin inside the barangay boundary to continue."
       );
+
       notifyParent(
         targetLat,
         targetLng,
         "Outside Barangay Tankulan",
         ""
       );
+
       return;
     }
 
-    setLocationError("");
-    reverseGeocode(targetLat, targetLng);
+    setReportAddress("Identifying location...");
+    setCommunityArea("");
+
+    notifyParent(
+      targetLat,
+      targetLng,
+      "Identifying location...",
+      ""
+    );
+
+    reverseGeocode(
+      targetLat,
+      targetLng,
+      requestId
+    );
   };
 
   useEffect(() => {
@@ -363,20 +452,11 @@ export default function LocationPicker({
         setLat(selectedLat);
         setLng(selectedLng);
         setHasCoordinates(true);
-        if (isWithinTankulan(selectedLat, selectedLng)) {
-          await reverseGeocode(selectedLat, selectedLng);
-        } else {
-          setReportAddress("Outside Barangay Tankulan");
-          setLocationError(
-            "This location is outside Barangay Tankulan. Please move the pin inside the barangay boundary to continue."
-          );
-          notifyParent(
-            selectedLat,
-            selectedLng,
-            "Outside Barangay Tankulan",
-            ""
-          );
-        }
+
+        updateReportLocation(
+          selectedLat,
+          selectedLng
+        );
       }
 
       if (!navigator.geolocation) {
@@ -384,14 +464,14 @@ export default function LocationPicker({
       }
 
       setLocating(true);
-      setLocationError("");
 
       navigator.geolocation.getCurrentPosition(
-        async (position) => {
+        (position) => {
           if (cancelled) return;
 
           const currentLat =
             position.coords.latitude;
+
           const currentLng =
             position.coords.longitude;
 
@@ -404,7 +484,10 @@ export default function LocationPicker({
             typeof selectedLat !== "number" ||
             typeof selectedLng !== "number"
           ) {
-            updateReportLocation(currentLat, currentLng);
+            updateReportLocation(
+              currentLat,
+              currentLng
+            );
           }
 
           setLocating(false);
@@ -426,6 +509,7 @@ export default function LocationPicker({
 
     return () => {
       cancelled = true;
+      locationRequestRef.current += 1;
     };
   }, []);
 
@@ -441,9 +525,10 @@ export default function LocationPicker({
     setLocationError("");
 
     navigator.geolocation.getCurrentPosition(
-      async (position) => {
+      (position) => {
         const currentLat =
           position.coords.latitude;
+
         const currentLng =
           position.coords.longitude;
 
@@ -476,13 +561,11 @@ export default function LocationPicker({
   const eventHandlers = useMemo(
     () => ({
       dragend() {
-        const marker =
-          markerRef.current;
+        const marker = markerRef.current;
 
         if (!marker) return;
 
-        const position =
-          marker.getLatLng();
+        const position = marker.getLatLng();
 
         updateReportLocation(
           position.lat,
@@ -492,6 +575,10 @@ export default function LocationPicker({
     }),
     []
   );
+
+  const isInsideBoundary =
+    hasCoordinates &&
+    isWithinTankulan(lat, lng);
 
   return (
     <div className="space-y-3">
@@ -624,14 +711,18 @@ export default function LocationPicker({
           </span>
         </div>
 
-        <div className={`rounded-xl border p-3 text-xs font-bold ${
-          hasCoordinates && !isWithinTankulan(lat, lng)
-            ? "border-rose-200 bg-rose-50 text-rose-700"
-            : "border-emerald-200 bg-emerald-50 text-emerald-800"
-        }`}>
-          {hasCoordinates && !isWithinTankulan(lat, lng)
+        <div
+          className={`rounded-xl border p-3 text-xs font-bold ${
+            hasCoordinates && !isInsideBoundary
+              ? "border-rose-200 bg-rose-50 text-rose-700"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          {hasCoordinates && !isInsideBoundary
             ? "Outside Barangay Tankulan — reporting is not allowed at this location. Drag the pin or tap the map inside the boundary."
-            : "Inside Barangay Tankulan — this location can be used for your report."}
+            : hasCoordinates
+              ? "Inside Barangay Tankulan — this location can be used for your report."
+              : "Please select a report location inside Barangay Tankulan."}
         </div>
 
         <div>
