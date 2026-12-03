@@ -1,3 +1,4 @@
+
 import {
   Outlet,
   useLocation,
@@ -10,6 +11,7 @@ import {
   FiFileText,
   FiLogOut,
   FiMapPin,
+  FiMessageSquare,
   FiUserPlus,
   FiUsers,
 } from "react-icons/fi";
@@ -64,6 +66,10 @@ export default function AdminLayout() {
       );
     }
 
+    if (path === "/feedback") {
+      return location.pathname === "/feedback";
+    }
+
     return location.pathname === path;
   };
 
@@ -90,6 +96,11 @@ export default function AdminLayout() {
       label: "reports",
       path: "/reports",
       icon: FiFileText,
+    },
+    {
+      label: "Feedback",
+      path: "/feedback",
+      icon: FiMessageSquare,
     },
     {
       label: "accounts",
@@ -155,7 +166,9 @@ export default function AdminLayout() {
             const label =
               item.label === "accounts"
                 ? "Accounts"
-                : t(item.label);
+                : item.label === "Feedback"
+                  ? "Feedback"
+                  : t(item.label);
 
             return (
               <button
